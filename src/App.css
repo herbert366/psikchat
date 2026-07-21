@@ -730,11 +730,14 @@ input:focus {
 }
 
 .memory-prompt-modal {
+  position: absolute;
+  top: 50%;
+  left: 50%;
   display: flex;
   flex-direction: column;
   width: min(100%, 860px);
   max-height: min(680px, 100%);
-  margin: auto;
+  transform: translate(-50%, -50%);
   padding: 20px;
   border-radius: 16px;
   background: #292929;
