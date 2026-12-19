@@ -46,11 +46,11 @@
 .settings-group+.settings-group{margin-top:calc(26px + var(--space))}.settings-group h3{display:flex;align-items:center;gap:8px;margin:0;padding:0 0 6px;font-size:14px}
 .settings-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(145px,234px);min-height:calc(44px + var(--space));align-items:center;gap:12px;border-bottom:1px solid var(--line);font-size:14px}
 .settings-row small{display:block;color:var(--muted);font-size:12px}
-.psyk-design :is(.settings-row input,.settings-row select,.memory-search input,.design-dialog textarea){min-width:0;width:100%;min-height:37px;padding:6px 9px;border:1px solid var(--field-line);border-radius:8px;background:var(--field);color:var(--ink)}
+.psyk-design :is(.settings-row input,.settings-row select,.design-dialog textarea){min-width:0;width:100%;min-height:37px;padding:6px 9px;border:1px solid var(--field-line);border-radius:8px;background:var(--field);color:var(--ink)}
 .profile-photo-label,.profile-photo-actions,.agent-avatar-control{display:flex;align-items:center;gap:8px;min-width:0}.profile-photo-actions{justify-content:flex-end}.profile-photo-actions button{background:none;border:1px solid var(--line);border-radius:8px;padding:6px 9px;white-space:nowrap}.profile-photo-actions button.plain-action{border-color:transparent}.agent-avatar-control>span{background:var(--selected);min-width:38px;height:38px;display:grid;place-items:center;border-radius:8px}.agent-avatar-control .brand-symbol{width:19px;height:19px}.settings-row [type=file][hidden]{display:none}
 .setting-status{margin:6px 0;font-size:12px}.settings-memory-intro{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:calc(14px + var(--space))}.settings-memory-intro p{margin:0}.memory-search{display:flex;gap:8px;align-items:center;margin:0 0 12px}
-.memory-summary{display:grid;gap:4px}.memory-summary small{color:var(--muted)}.design-memory-entry{border-bottom:1px solid var(--line);padding:11px 3px;overflow-wrap:anywhere}.design-memory-entry summary{cursor:pointer}.design-memory-entry summary strong{font-size:14px}.design-memory-entry p{white-space:pre-wrap;color:inherit}.memory-entry-actions{display:flex;gap:6px}
-.psyk-design .settings-advanced{margin-top:22px;color:var(--muted)}.psyk-design .settings-advanced>summary{cursor:pointer;font-size:13px}.psyk-design .settings-advanced>.memories-view{padding:12px 0;max-width:100%;margin:0;overflow:auto}.psyk-design .settings-advanced .memories-header{display:none}
+.memory-entry-actions{display:flex;gap:6px}
+
 .psyk-design .primary-action{display:inline-flex;align-items:center;gap:7px;background:var(--ink);color:var(--app);border-radius:8px;padding:7px 12px;min-height:37px}
 .psyk-design .design-dialog{width:min(510px,calc(100% - 28px));max-height:calc(100dvh - 32px);overflow:auto;border:1px solid var(--line);border-radius:16px;padding:22px;background:var(--modal);color:var(--ink);box-shadow:0 24px 70px #0004}
 .psyk-design .design-dialog::backdrop{background:#0008}.design-dialog header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:16px}.design-dialog h2{font:600 25px/1.15 Georgia,serif;margin:0 0 5px}.design-dialog header p{margin:0;color:var(--muted);font-size:13px}.design-dialog textarea{resize:vertical;min-height:100px}.design-dialog .dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}.design-dialog .consulted-item{border-top:1px solid var(--line);padding:10px 0}.design-dialog .consulted-item p{overflow-wrap:anywhere;white-space:pre-wrap}
@@ -87,3 +87,31 @@
 
 .psyk-design .system-receipt>summary{cursor:pointer;color:var(--muted);width:fit-content}
 .psyk-design .system-receipt[open]>summary{margin-bottom:6px}
+/* One memory inventory. Its legacy columns use the approved settings palette. */
+.psyk-design .settings-memory-table{min-width:0;color:var(--ink)}
+.psyk-design .settings-memory-table .memories-toolbar{display:flex;flex-wrap:wrap;align-items:stretch;gap:9px;margin:0 0 13px}
+.design-table-search{display:flex;align-items:center;gap:9px;flex:1 1 250px;min-width:0;min-height:40px;padding:0 11px;border:1px solid var(--field-line);background:var(--field);border-radius:8px;color:var(--muted)}
+.design-table-search svg{flex:none}
+.psyk-design .settings-memory-table :is(.memories-search,.memories-sort){color:var(--ink);font:inherit;font-size:14px;max-width:100%;min-height:40px}
+.psyk-design .settings-memory-table .memories-search{margin:0;flex:1;min-width:0;width:100%;padding:6px 0;background:none;border:0;box-shadow:none}
+.psyk-design .design-table-search:has(input:focus-visible){outline-offset:2px}
+.psyk-design[data-keyboard] .design-table-search:has(input:focus-visible){outline:2px solid var(--ink)}
+.psyk-design .design-table-search input:focus-visible{outline:none}
+.psyk-design .settings-memory-table .memories-sort{background:var(--field);border:1px solid var(--field-line);border-radius:8px;padding:0 10px}
+.psyk-design .settings-memory-table .memories-table-wrap{min-width:0;background:transparent;border:0;overflow:visible;padding:0}
+.memory-table-window{border:1px solid var(--line);border-radius:10px;overflow:auto;max-width:100%;scrollbar-color:var(--selected-line) transparent}
+.psyk-design .settings-memory-table table{min-width:660px;width:100%;border-collapse:collapse;font-size:13px;line-height:1.45;background:var(--app);color:var(--ink)}
+.psyk-design .settings-memory-table table thead{background:var(--selected);color:var(--ink)}
+.psyk-design .settings-memory-table table :is(th,td){padding:11px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+.psyk-design .settings-memory-table table tbody tr:last-child td{border-bottom:0}
+.psyk-design .settings-memory-table table td:first-child{width:30%;overflow-wrap:anywhere;white-space:normal}
+.psyk-design .settings-memory-table table :is(th:nth-child(3),td:nth-child(3)){text-align:center}
+.psyk-design .settings-memory-table .memory-actions{white-space:nowrap;text-align:right}
+.psyk-design .settings-memory-table .memory-actions button{display:inline-flex;min-height:34px;background:transparent;color:var(--ink);padding:5px 7px;border:1px solid transparent;border-radius:6px;margin:0 0 0 2px}
+.psyk-design .settings-memory-table .memory-actions button:hover{background:var(--selected);border-color:var(--selected-line)}
+.psyk-design .settings-memory-table .empty-state{text-align:center;color:var(--muted)}
+.psyk-design .settings-memory-table .pagination{color:var(--muted);padding:8px 0 0;background:transparent}
+.psyk-design .settings-memory-table .pagination button{background:var(--field);border:1px solid var(--field-line);color:var(--ink);border-radius:7px}
+@media(max-width:620px){.psyk-design .settings-memory-table .memories-sort{flex:1 1 auto}.psyk-design .settings-memory-table table :is(th,td){padding-inline:8px}}
+
+.psyk-design .settings-memory-table table th:last-child{text-align:right;padding-inline-end:17px}

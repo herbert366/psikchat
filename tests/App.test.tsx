@@ -18,13 +18,11 @@ async function openMemoriesView(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole('button', { name: 'Você', exact: true }))
   await user.click(screen.getByRole('button', { name: 'Configurações', exact: true }))
   await user.click(screen.getByRole('button', { name: 'Memória', exact: true }))
-  await user.click(screen.getByText('Ferramentas de memória', { exact: true }))
 }
 
 async function enableChatDiagnostics(user: ReturnType<typeof userEvent.setup>) {
-  await openMemoriesView(user)
+  await user.click(screen.getByRole('button',{name:'Você',exact:true}))
   await user.click(screen.getByRole('button',{name:'Diagnósticos no chat'}))
-  await user.click(screen.getByRole('button',{name:'Voltar ao chat'}))
 }
 
 beforeEach(async () => {
@@ -445,7 +443,7 @@ describe('App', () => {
 
     await user.type(screen.getByRole('searchbox', { name: 'Buscar memoria' }), 'arvore')
 
-    expect(within(tablePagination).getByText('1 de 1')).toBeInTheDocument()
+    expect(screen.queryByRole('group', {name:'Paginacao da tabela'})).not.toBeInTheDocument()
     const table = screen.getByRole('table', { name: 'Lista de memorias' })
     expect(within(table).getByText('Árvore util')).toBeInTheDocument()
   })

@@ -221,11 +221,6 @@ function formatDesignDate(createdAt: string) {
   }).format(date)
 }
 
-function summarizeMemory(value: string) {
-  const oneLine=value.replace(/\s+/g,' ').trim()
-  return oneLine.length>90?oneLine.slice(0,89)+'…':oneLine
-}
-
 function tokenizeText(value: string) {
   return normalizeSearchText(value)
     .replace(/[^a-z0-9\s]/g, ' ')
@@ -776,7 +771,7 @@ function App({ dataSource = appDataSource }: AppProps) {
           <div className="design-profile">
             <button type="button" className="profile-trigger" aria-expanded={profileOpen} onClick={()=>setProfileOpen(v=>!v)}><Avatar prefs={prefs}/><strong>{prefs.name.trim()||'Você'}</strong><Icon name="chevron-up" size={14}/></button>
             <button type="button" className="icon-action" aria-label={prefs.theme==='dark'?'Mudar para tema claro':'Mudar para tema escuro'} onClick={()=>updatePreference('theme',prefs.theme==='dark'?'light':'dark')}><Icon name={prefs.theme==='dark'?'sun':'moon'}/></button>
-            {profileOpen&&<div className="profile-menu" onKeyDown={e=>{if(e.key==='Escape')setProfileOpen(false)}}><button type="button" onClick={()=>navigate('settings')}><Icon name="settings"/>Configurações</button><button type="button" onClick={()=>{setProfileOpen(false);setIsResetDialogOpen(true)}} disabled={isResettingApp}>Apagar save</button></div>}
+            {profileOpen&&<div className="profile-menu" onKeyDown={e=>{if(e.key==='Escape')setProfileOpen(false)}}><button type="button" onClick={()=>navigate('settings')}><Icon name="settings"/>Configurações</button><button type="button" aria-pressed={debugActions} onClick={()=>{setDebugActions(v=>!v);setProfileOpen(false)}}>Diagnósticos no chat</button><button type="button" onClick={()=>{setProfileOpen(false);setIsResetDialogOpen(true)}} disabled={isResettingApp}>Apagar save</button></div>}
           </div>
         </nav>
       </aside>
@@ -811,28 +806,20 @@ function App({ dataSource = appDataSource }: AppProps) {
         </>:<div className="settings-scroller"><Settings tab={view==='memories'?'memory':'general'} selectTab={target=>navigate(target==='memory'?'memories':'settings')} back={()=>navigate('chat')} prefs={prefs} update={updatePreference}>
           <section className="settings-content" aria-labelledby="memory-settings-title">
             <div className="settings-memory-intro"><div><h2 id="memory-settings-title">Memória</h2><p>O que o mentor guarda para dar continuidade às conversas.</p></div><button className="primary-action" type="button" onClick={openAdd}><Icon name="plus"/>Adicionar memória</button></div>
-            <label className="memory-search"><Icon name="search"/><input type="search" aria-label="Pesquisar memórias" placeholder="Pesquisar memórias" value={memorySearch} onChange={e=>{setMemorySearch(e.target.value);setTablePage(0)}}/></label>
             {memoryNotice&&<p role="status" className="setting-status">{memoryNotice}</p>}
-            {!sortedMemories.length&&<p>Nenhuma memória encontrada.</p>}
-            {sortedMemories.map(item=><details className="design-memory-entry" key={item.id}><summary><strong>{summarizeMemory(item.text)}</strong></summary><p>{item.text}</p><p>{formatMemoryAge(item.created_at)}</p><div className="memory-entry-actions"><button type="button" className="plain-action" onClick={()=>openMemoryEditor(item)}>Editar</button><button type="button" className="plain-action" onClick={()=>deleteMemory(item.id)}>Apagar</button></div></details>)}
-            <details className="settings-advanced"><summary>Ferramentas de memória</summary><button type="button" className="plain-action" aria-pressed={debugActions} onClick={()=>setDebugActions(v=>!v)}>Diagnósticos no chat</button><div className="memories-view">
-            <header className="memories-header">
-              <h1>Memorias</h1>
-              <p>Conhecimentos explicitos salvos manualmente para uso do assistente.</p>
-            </header>
-
+            <div className="settings-memory-table">
             <div className="memories-toolbar" role="group" aria-label="Filtros e busca">
-               <input
+               <label className="design-table-search"><Icon name="search"/><input
                  className="memories-search"
                  type="search"
                  value={memorySearch}
-                 placeholder="Buscar memoria..."
+                 placeholder="Pesquisar memórias"
                  aria-label="Buscar memoria"
                  onChange={(event) => {
                    setMemorySearch(event.target.value)
                    setTablePage(0)
                  }}
-               />
+               /></label>
                <select
                  className="memories-sort"
                  aria-label="Ordenar memorias"
@@ -842,25 +829,20 @@ function App({ dataSource = appDataSource }: AppProps) {
                    setTablePage(0)
                  }}
                >
-                 <option value="updated-desc">Atualizacao: mais recente</option>
-                 <option value="updated-asc">Atualizacao: mais antiga</option>
-                 <option value="created-desc">Criacao: mais recente</option>
-                 <option value="created-asc">Criacao: mais antiga</option>
+                 <option value="updated-desc">Atualização: mais recente</option>
+                 <option value="updated-asc">Atualização: mais antiga</option>
+                 <option value="created-desc">Criação: mais recente</option>
+                 <option value="created-asc">Criação: mais antiga</option>
                  <option value="usage-desc">Uso: maior primeiro</option>
                  <option value="usage-asc">Uso: menor primeiro</option>
                  <option value="feedback-desc">Feedback: maior primeiro</option>
                  <option value="feedback-asc">Feedback: menor primeiro</option>
                </select>
-              <select className="memories-filter" aria-label="Filtrar memorias" disabled defaultValue="all">
-                <option value="all">Todas as memorias</option>
-                <option value="positive">Com feedback positivo</option>
-                <option value="negative">Com feedback negativo</option>
-                <option value="unused">Sem uso recente</option>
-              </select>
+
             </div>
 
             <div className="memories-table-wrap">
-              <table className="memories-table" aria-label="Lista de memorias">
+              <div className="memory-table-window" tabIndex={0} role="region" aria-label="Tabela de memórias"><table className="memories-table" aria-label="Lista de memorias">
                 <thead>
                   <tr>
                     <th>Texto</th>
@@ -868,7 +850,7 @@ function App({ dataSource = appDataSource }: AppProps) {
                     <th>Uso</th>
                     <th>Criado em</th>
                     <th>Atualizado em</th>
-                    <th>Acoes</th>
+                    <th>Ações</th>
                   </tr>
                  </thead>
                  <tbody>
@@ -892,19 +874,19 @@ function App({ dataSource = appDataSource }: AppProps) {
                        </tr>
                      )) : (
                        <tr>
-                         <td className="empty-state" colSpan={6}>Nenhuma memoria encontrada.</td>
+                         <td className="empty-state" colSpan={6}>Nenhuma memória encontrada.</td>
                        </tr>
                      )}
                  </tbody>
-              </table>
-              <div className="pagination" role="group" aria-label="Paginacao da tabela">
+              </table></div>
+              {totalTablePages>1&&<div className="pagination" role="group" aria-label="Paginacao da tabela">
                  <button type="button" disabled={currentTablePage === 0} onClick={() => setTablePage((p) => Math.max(0, p - 1))}>Anterior</button>
                  <span className="page-info">{currentTablePage + 1} de {totalTablePages}</span>
                  <button type="button" disabled={currentTablePage >= totalTablePages - 1} onClick={() => setTablePage((p) => Math.min(totalTablePages - 1, p + 1))}>Seguinte</button>
-              </div>
+              </div>}
             </div>
 
-            <section className="clusters" aria-label="Agrupamentos de memorias">
+            {paginatedClusters.length>0&&<section className="clusters" aria-label="Agrupamentos de memorias">
               <header className="clusters-header">
                 <h2>Memorias relacionadas</h2>
                 <p>Agrupamentos sugeridos a partir das memorias salvas no SQLite.</p>
@@ -948,8 +930,8 @@ function App({ dataSource = appDataSource }: AppProps) {
                 <span className="page-info">{currentClusterPage + 1} de {totalClusterPages}</span>
                 <button type="button" disabled={currentClusterPage >= totalClusterPages - 1} onClick={() => setClusterPage((p) => p + 1)}>Seguinte</button>
               </div>
-            </section>
-          </div></details>
+            </section>}
+          </div>
           </section>
         </Settings></div>}
         {view!=='chat'&&appError&&<p className="chat-status error" role="alert">{appError}</p>}

@@ -19,7 +19,7 @@ const seed={chats:[{id:1,title:'Revisão de teste',created_at:'2026-12-19',updat
 const api=spawn(process.execPath,[path.join(root,'tests','sqliteTestServer.mjs')],{env:{...process.env,PORT:String(apiPort),TEST_DB_PATH:path.join(artifacts,'fixture.sqlite'),TEST_SEED_DATA_JSON:JSON.stringify(seed)},stdio:['ignore','ignore','pipe']})
 let apiError=''
 api.stderr.on('data',b=>{apiError+=String(b)})
-const staticServer=http.createServer((req,res)=>{const url=new URL(req.url,'http://127.0.0.1');const rootDist=path.join(root,'dist');const f=path.resolve(rootDist,'.'+(url.pathname==='/'?'/index.html':url.pathname));if(!f.startsWith(rootDist+path.sep)||!fs.existsSync(f)||!fs.statSync(f).isFile()){res.writeHead(404).end();return}const type={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml'}[path.extname(f)]??'application/octet-stream';res.writeHead(200,{'content-type':type});fs.createReadStream(f).pipe(res)})
+const staticServer=http.createServer((req,res)=>{const url=new URL(req.url,'http://127.0.0.1');const rootDist=path.resolve(root,process.env.PSYKCHAT_TEST_DIST||'dist');const f=path.resolve(rootDist,'.'+(url.pathname==='/'?'/index.html':url.pathname));if(!f.startsWith(rootDist+path.sep)||!fs.existsSync(f)||!fs.statSync(f).isFile()){res.writeHead(404).end();return}const type={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml'}[path.extname(f)]??'application/octet-stream';res.writeHead(200,{'content-type':type});fs.createReadStream(f).pipe(res)})
 const uiPort=await listen(staticServer)
 const browser=await chromium.launch({headless:true})
 try{
@@ -30,7 +30,7 @@ try{
  for(const [width,height,theme] of [[1440,810,'light'],[1366,650,'dark'],[390,700,'dark']]){
    const page=await browser.newPage({viewport:{width,height}});page.setDefaultTimeout(6500);const errors=[]
    page.on('pageerror',e=>errors.push(String(e)))
-   await page.route('http://localhost:8787/**',async r=>{const res=await r.fetch({url:apiURL+new URL(r.request().url()).pathname+new URL(r.request().url()).search});await r.fulfill({response:res})})
+   await page.route(url=>url.pathname.startsWith('/api/')&&['http://localhost:8787','http://127.0.0.1:'+uiPort].includes(url.origin),async r=>{const res=await r.fetch({url:apiURL+new URL(r.request().url()).pathname+new URL(r.request().url()).search});await r.fulfill({response:res})})
    await page.goto('http://127.0.0.1:'+uiPort)
    const draft=page.getByRole('textbox',{name:'Mensagem',exact:true});await page.waitForFunction(()=>!document.querySelector('[aria-label=Mensagem]').disabled)
    await draft.fill('Rascunho com acentuação')
@@ -44,15 +44,17 @@ try{
    if(width>=821){const fit=await page.locator('.settings-scroller').evaluate(e=>[e.scrollHeight,e.clientHeight,document.querySelector('.design-settings').getBoundingClientRect().bottom]);console.log({width,height,fit});if(fit[0]>fit[1]+1)await page.screenshot({path:path.join(artifacts,'fit-failure-'+width+'.png')});assert(fit[0]<=fit[1]+1,'Configurações cabe em desktop')}
    await page.screenshot({path:path.join(artifacts,'settings-'+width+'-'+theme+'.png')})
    if(inspector){const rep=await inspector.inspectPage(page,{ready:'.design-settings',requireCoverage:false});fs.writeFileSync(path.join(artifacts,'settings-audit-'+width+'.json'),JSON.stringify(rep,null,2));assert.deepEqual(rep.issues,[])}
-   await page.getByRole('button',{name:'Memória',exact:true}).click();assert.deepEqual(await bounds(),before)
+   await page.getByRole('button',{name:'Memória',exact:true}).click();assert.deepEqual(await bounds(),before);assert.equal(await page.getByRole('searchbox').count(),1);assert.equal(await page.getByRole('table',{name:'Lista de memorias'}).count(),1);assert.equal(await page.locator('.design-memory-entry,.settings-advanced').count(),0)
+   await page.screenshot({path:path.join(artifacts,'memory-table-'+width+'-'+theme+'.png')})
+   if(inspector){const rep=await inspector.inspectPage(page,{ready:'.settings-memory-table',requireCoverage:false});fs.writeFileSync(path.join(artifacts,'memory-table-audit-'+width+'.json'),JSON.stringify(rep,null,2));assert.deepEqual(rep.issues,[])}
    await page.getByRole('button',{name:'Adicionar memória',exact:true}).click()
    const dialog=page.getByRole('dialog',{name:'Adicionar memória'});await dialog.waitFor()
    assert.equal(await dialog.evaluate(e=>getComputedStyle(e).backgroundColor),theme==='dark'?'rgb(16, 16, 16)':'rgb(250, 247, 239)')
    await page.screenshot({path:path.join(artifacts,'memory-modal-'+width+'-'+theme+'.png')})
    const memo=width===1440?'Registro de interface: café e revisão':width===1366?'Violão guardado na varanda azul':'Bússola indica o norte geográfico'
    await dialog.getByRole('textbox',{name:'Nova memoria'}).fill(memo);await dialog.getByRole('button',{name:'Salvar memória'}).click()
-   await dialog.waitFor({state:'hidden'});await page.getByRole('searchbox',{name:'Pesquisar memórias'}).fill(memo)
-   await page.locator('.design-memory-entry summary').filter({hasText:memo}).waitFor()
+   await dialog.waitFor({state:'hidden'});await page.getByRole('searchbox',{name:'Buscar memoria'}).fill(memo)
+   await page.getByRole('table',{name:'Lista de memorias'}).getByRole('cell',{name:memo,exact:true}).waitFor()
    const state=await (await fetch(apiURL+'/api/state')).json();assert(state.memories.some(x=>x.text===memo),'Memory stored in SQLite')
    await page.getByRole('button',{name:'Adicionar memória',exact:true}).click();await dialog.waitFor();await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'})
    await page.getByRole('button',{name:'Voltar ao chat'}).click()
