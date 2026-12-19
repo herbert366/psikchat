@@ -1,47 +1,24 @@
 # CONTEXT.md
 
-## Dominio e termos
+## Produto e limites
 
-Este projeto e uma interface de chat com memoria manual persistida em SQLite por uma API local.
+PsykChat é uma interface React/Vite de conversa e memória. A API Node e o SQLite continuam sendo as fontes das conversas, mensagens e memórias. A entrega visual não integra dados do auditor, Pyxis, Focus Blocker, Vault, conselheiro, ditado, TTS ou agendamentos. Não crie registros ou consultas fictícias no produto para simular essas capacidades. O botão “Revisar minha semana” prepara um rascunho, sem enviar sozinho.
 
-- **Sidebar:** area persistente a esquerda para conversas. Deve existir em telas desktop.
-- **Chat:** area principal da conversa; mensagens do assistente ficam a esquerda e mensagens do usuario a direita.
-- **Memorias:** contexto explicito armazenado manualmente e exibido no inicio da conversa.
-- **Criar memoria:** acao ligada ao fluxo atual da conversa, localizada na barra de composicao ao lado do campo de mensagem.
+## Fonte do design aprovado
 
-## Fontes canonicas
+- Identidade R3/01, Chat R5/03 experimental e Configurações R1/03 foram aprovadas no UI Benchmark Studio. A decisão visual não é uma certificação geral da infraestrutura.
+- Marca: `public/favicon.svg` é o P; `public/brand/psykchat-wordmark.svg` é a assinatura para o cabeçalho. A linguagem é editorial, com texto marfim e superfícies neutras no escuro. Fundo preto-tinta #161616, lateral e modais escuros em preto fosco #101010. O claro mantém marfim #F5F0E6 e preto-tinta. Mantenha a lateral coerente entre Chat e Configurações.
+- Uma coluna alinhada ao centro da área útil ao lado da lateral, largura até 880 px em Configurações, sem rearranjar cabeçalho, abas e eixo ao trocar de tela. Espaçamento cresce apenas com altura suficiente. Não esconda overflow: se o conteúdo não couber, a rolagem é necessária.
+- Usuário à direita; mentor à esquerda. A faixa de ações usa Copiar nos dois autores, Ouvir e O que consultou para o mentor. Mostre só fontes registradas naquele turno. Infra ainda ausente deve ficar inequívoca, não inventar resultado.
+- No rodapé estão perfil e tema. Perfil abre Configurações; só duas abas, Geral e Memória. Geral tem foto, nome, idioma, voz e avatar dos agentes. Preferências são locais ao navegador; idioma/voz não acionam integração. A foto não sai do navegador.
+- Memória: busca, resumo expansível, texto completo e criação manual em modal. A criação no compositor legado leva ao mesmo modal. Dados persistem pelo data source existente; mantenha funções de edição, remoção e diagnóstico já disponíveis. Não altere exigências de privacidade ou schema para fazer aparência.
+- Modais cobrem toda a área inativa, inclusive a lateral; Escape fecha e devolve o foco. Estilo de foco: indicador visível no teclado e sem anel decorativo de clique/toque. Controles inativos devem informar que a integração ainda não existe.
 
-- `src/App.tsx`: estrutura, estado local e interacoes da interface.
-- `src/App.css`: layout, paleta e responsividade do chat.
-- `src/index.css`: reset global e fundamentos tipograficos.
-- `server/runtimeDatabase.mjs`: persistencia SQLite, busca de memorias e operacoes de chat.
+## Arquivos canônicos
 
-## Invariantes de UX
-
-- Preservar a sidebar em desktop; nao a remova ao reposicionar controles do chat.
-- O botao `Criar memoria` deve ficar junto ao input de mensagem, nunca na sidebar.
-- O modal de memoria deve ser centralizado em relacao a area do chat, nao a viewport inteira. A sidebar precisa continuar visivel e fora do overlay.
-- Respostas do assistente exibem controles de avaliacao positiva e negativa; mensagens do usuario nao.
-- O modal cria uma memoria manual e a adiciona a lista via API local com persistencia em SQLite.
-- Em telas pequenas, ocultar a sidebar e manter todos os controles acessiveis dentro do chat.
-- Icones devem ficar centralizados verticalmente em relacao ao texto usando um container compartilhado, preferencialmente com `display: flex` e `align-items: center`.
-- Controles relacionados, como titulo, chevron e icone de novo chat, devem permanecer no mesmo container com `gap` explicito e area clicavel consistente.
-
-## Direcao visual
-
-- Fundo principal: preto quase absoluto, `#080808`.
-- Sidebar: cinza escuro, `#1d1d1d`.
-- Cards e mensagens do assistente: `#292929`.
-- Mensagens do usuario: `#343434`.
-- Acao de destaque: coral, `#e87958`, com texto branco.
-- Campo de entrada: cinza quente, `#94938f`, com texto escuro.
-- Texto principal: `#f4f4f4`.
-- Cantos arredondados moderados: 10px a 16px; evitar bordas pesadas, gradientes e ornamentacao desnecessaria.
-
-## Riscos e anti-patterns
-
-- Nao reintroduzir fallback em memoria ou seeds visuais no app; o fluxo padrao deve permanecer ligado ao SQLite.
-- Nao introduzir dependencias para icones, modal ou estado simples; React e CSS nativos sao suficientes.
-- Nao centralizar overlays com `position: fixed` no documento quando a intencao for um overlay contextual do chat.
-- Nao usar `position: absolute` para alinhar icones em relacao a textos; isso remove o icone do fluxo do container e causa desalinhamento responsivo.
-- Nao alterar o alinhamento semantico das mensagens: assistente a esquerda, usuario a direita.
+- `src/App.tsx`: composição e fluxos da UI, usando `src/dataSource.ts`.
+- `src/PsykChatVisual.css`: aparência aprovada, aplicada depois dos estilos legados.
+- `src/components/PsykChatDesign.tsx`: marca, perfil, configurações e modal compartilhados.
+- `src/components/usePreferences.ts`: preferências locais de UI; não é a memória do mentor.
+- `server/runtimeDatabase.mjs` e `server/index.mjs`: armazenamento e operações locais, inalteradas nesta integração.
+- `tests/approved-visual-browser.mjs`: valida build real com SQLite isolado e provedor determinístico; pode carregar o inspetor visual do Studio por `UI_BENCHMARK_STUDIO_ROOT`. Use `npm run build` primeiro. Não abre o histórico real nem chama IA externa.

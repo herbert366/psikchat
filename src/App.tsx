@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import './App.css'
+import './PsykChatVisual.css'
+import {Avatar,Brand,DesignModal,Settings} from './components/PsykChatDesign'
+import {Icon} from './components/DesignIcons'
+import {usePreferences} from './components/usePreferences'
 import { APP_CONFIG } from './config'
 import { appDataSource } from './dataSource'
 import type { AppDataSource, AppSnapshot, StateResult } from './dataSource'
 import type { Chat, Memory, MemoryEmbeddingSimilarityPage, MemoryEvent, MemoryFeedback, MemoryStatus, Message } from './appTypes'
-import { MessageHoverActions } from './components/MessageHoverActions'
 
-type View = 'chat' | 'memories'
+type View = 'chat' | 'settings' | 'memories'
 type MemorySort = 'updated-desc' | 'updated-asc' | 'created-desc' | 'created-asc' | 'usage-desc' | 'usage-asc' | 'feedback-desc' | 'feedback-asc'
 type MemoryCluster = { id: number; items: Memory[]; similarityPercent: number }
 type QueuedMessage = { id: string; chatId: number; text: string }
@@ -207,15 +210,20 @@ function formatMemoryAge(createdAt: string) {
   return `criada ha ${ageInDays} ${ageInDays === 1 ? 'dia' : 'dias'}`
 }
 
-function formatChatCreatedTime(createdAt: string) {
+function formatDesignDate(createdAt: string) {
   const date = /^\d{4}-\d{2}-\d{2}$/.test(createdAt)
     ? new Date(`${createdAt}T00:00:00`)
     : new Date(createdAt)
   if (Number.isNaN(date.getTime())) return ''
   return new Intl.DateTimeFormat('pt-BR', {
-    hour: '2-digit',
-    minute: '2-digit',
+    day: 'numeric',
+    month: 'short',
   }).format(date)
+}
+
+function summarizeMemory(value: string) {
+  const oneLine=value.replace(/\s+/g,' ').trim()
+  return oneLine.length>90?oneLine.slice(0,89)+'…':oneLine
 }
 
 function tokenizeText(value: string) {
@@ -334,11 +342,23 @@ type AppProps = {
 
 function App({ dataSource = appDataSource }: AppProps) {
   const [view, setView] = useState<View>('chat')
-  const [isChatsOpen, setIsChatsOpen] = useState(true)
+  const [mobileOpen,setMobileOpen]=useState(false)
+  const [profileOpen,setProfileOpen]=useState(false)
+  const [debugActions,setDebugActions]=useState(false)
+  const {prefs,update:updatePreference}=usePreferences()
+  useEffect(()=>{
+    const shell=document.querySelector('.psyk-design');if(!shell)return
+    const keyboard=(e:globalThis.KeyboardEvent)=>{if(e.key==='Tab')shell.setAttribute('data-keyboard','true')}
+    const pointer=()=>shell.removeAttribute('data-keyboard')
+    window.addEventListener('keydown',keyboard,true);window.addEventListener('pointerdown',pointer,true)
+    return()=>{window.removeEventListener('keydown',keyboard,true);window.removeEventListener('pointerdown',pointer,true)}
+  },[])
   const [chats, setChats] = useState<Chat[]>([])
   const [activeChat, setActiveChat] = useState<number | null>(null)
   const [message, setMessage] = useState('')
   const [memory, setMemory] = useState('')
+  const [memoryTitle,setMemoryTitle]=useState('')
+  const [memoryNotice,setMemoryNotice]=useState('')
   const [memories, setMemories] = useState<Memory[]>([])
   const [isMemoryOpen, setIsMemoryOpen] = useState(false)
   const [editingMemoryId, setEditingMemoryId] = useState<number | null>(null)
@@ -406,10 +426,10 @@ function App({ dataSource = appDataSource }: AppProps) {
   }, [currentActiveChatId])
 
   useEffect(() => {
-    if (view === 'chat' && currentActiveChatId && !isMemoryOpen) {
+    if (view === 'chat' && currentActiveChatId) {
       messageInputRef.current?.focus()
     }
-  }, [view, currentActiveChatId, isMemoryOpen])
+  }, [view, currentActiveChatId])
 
   useEffect(() => {
     if (editingChatId) {
@@ -561,16 +581,18 @@ function App({ dataSource = appDataSource }: AppProps) {
     startMessageRequest(currentActiveChatId, text)
   }
 
+  const newMemoryText=memoryTitle.trim()?memoryTitle.trim()+': '+memory.trim():memory.trim()
+
   function createMemory(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const text = memory.trim()
-    if (!text) return
+    const text=newMemoryText
+    if (!memory.trim()||text.length>APP_CONFIG.maxCaracteresMemory) return
 
     syncStateOperation(dataSource.createMemory(text, currentActiveChatId), {
-      onSuccess: () => {
+      onSuccess: ({memoryEvent}) => {
+        if(view==='memories'){setMemoryNotice(memoryEvent.status==='created'?'Memória salva.':memoryEvent.detail||'A memória não foi salva.')}
         setMemory('')
         setIsMemoryOpen(false)
-        setView('chat')
       },
     })
   }
@@ -626,6 +648,8 @@ function App({ dataSource = appDataSource }: AppProps) {
   }
 
   function navigate(target: View) {
+    setMobileOpen(false)
+    setProfileOpen(false)
     setIsMemoryOpen(false)
     setView(target)
   }
@@ -712,7 +736,6 @@ function App({ dataSource = appDataSource }: AppProps) {
         setEditingChatId(null)
         setChatTitle('')
         setOpenChatMenuId(null)
-        setIsChatsOpen(true)
         setView('chat')
         updateQueuedMessages(() => [])
         setOptimisticUserMessage(null)
@@ -724,298 +747,75 @@ function App({ dataSource = appDataSource }: AppProps) {
       .finally(() => setIsResettingApp(false))
   }
 
+  const groupLabels=['Fixadas','Esta semana','Semana passada','Mais antigas']
+  const chatGroups = groupLabels.map((label,index)=>({label,chats:orderedChats.filter(chat=>{
+    if(chat.pinned)return index===0
+    const age=Math.max(0,(Date.now()-new Date(chat.created_at).getTime())/86_400_000)
+    return index===(age<7?1:age<14?2:3)
+  })})).filter(group=>group.chats.length>0)
+  const sourcesMessage=visibleMessages.find(item=>item.id===memoryMessageId&&item.author==='assistant')
+  const sources=(sourcesMessage?.memoryMatches?.length?sourcesMessage.memoryMatches:(sourcesMessage?.memoryIds??[]).map(memoryId=>({memoryId,similarityPercent:null}))).flatMap(match=>{
+    const item=memoriesById.get(match.memoryId);return item?[{item,similarity:match.similarityPercent}]:[]
+  })
+  const openAdd=()=>{setEditingMemoryId(null);setMemory('');setMemoryNotice('');setMemoryTitle('');setIsMemoryOpen(true)}
   return (
-    <main className="chat-shell">
-      <aside className="sidebar" aria-label="Conversas">
-        <nav className="side-nav" aria-label="Navegacao principal">
-          <div className="sidebar-header">
-          <button
-            className="chats-toggle"
-            type="button"
-            aria-expanded={isChatsOpen}
-            onClick={() => setIsChatsOpen((current) => !current)}
-          >
-            <span>Chats</span>
-             <span className="chevron" aria-hidden="true" />
-          </button>
-          <button className="new-chat" type="button" aria-label="Novo chat" onClick={startNewChat}>
-            <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-              <path d="M8 9.00006H6.2C5.0799 9.00006 4.51984 9.00006 4.09202 9.21805C3.71569 9.40979 3.40973 9.71575 3.21799 10.0921C3 10.5199 3 11.08 3 12.2001V17.8001C3 18.9202 3 19.4802 3.21799 19.908C3.40973 20.2844 3.71569 20.5903 4.09202 20.7821C4.51984 21.0001 5.07989 21.0001 6.2 21.0001H17.787C18.9071 21.0001 19.4671 21.0001 19.895 20.7821C20.2713 20.5903 20.5772 20.2844 20.769 19.908C20.987 19.4802 20.987 18.9202 20.987 17.8001V12.0001M6 15.0001H6.01M10 15H10.01M11.5189 12.8946L12.8337 12.6347C13.5432 12.4945 13.8979 12.4244 14.2287 12.2953C14.5223 12.1807 14.8013 12.0318 15.06 11.8516C15.3514 11.6487 15.607 11.393 16.1184 10.8816L21.2668 5.73321C21.9541 5.04596 21.9541 3.9317 21.2668 3.24444C20.5796 2.55719 19.4653 2.55719 18.7781 3.24445L13.5416 8.48088C13.0625 8.96004 12.8229 9.19963 12.6294 9.47121C12.4576 9.71232 12.3131 9.97174 12.1986 10.2447C12.0696 10.5522 12.0696 10.8821 11.837 11.5417L11.5189 12.8946Z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </button>
+    <main className="chat-shell psyk-design" data-theme={prefs.theme} data-visual-composition="none">
+      {mobileOpen&&<button className="design-mobile-shade" type="button" aria-label="Fechar histórico" onClick={()=>setMobileOpen(false)}/>}
+      <aside className={`sidebar ${mobileOpen?'is-open':''}`} aria-label="Conversas">
+        <nav className="side-nav" aria-label="Histórico de conversas">
+          <div className="sidebar-header"><Brand wordmark/><button className="icon-action mobile-sidebar-close" type="button" aria-label="Fechar histórico" onClick={()=>setMobileOpen(false)}><Icon name="x"/></button></div>
+          <button className="new-chat" type="button" aria-label="Novo chat" onClick={startNewChat}><Icon name="message-circle"/> Nova conversa</button>
+          <div className="chat-list">
+           {chatGroups.map(group=><section className="thread-group" key={group.label}><h2>{group.label}</h2>{group.chats.map(chat=>
+            <div className={`chat-list-item ${currentActiveChatId===chat.id?'active':''}`} key={chat.id}>
+             <button className="chat-title" type="button" aria-label={chat.title} aria-current={currentActiveChatId===chat.id?'page':undefined} onClick={()=>selectChat(chat.id)}><Icon name="message-circle"/><span>{chat.pinned&&<span className="visually-hidden" aria-label="Chat fixado">Fixado</span>}<strong>{chat.title}</strong><small>{formatDesignDate(chat.created_at)}</small></span></button>
+             <button className="chat-menu-trigger" type="button" aria-label={`Opcoes de ${chat.title}`} aria-expanded={openChatMenuId===chat.id} onClick={()=>setOpenChatMenuId(current=>current===chat.id?null:chat.id)}>⋯</button>
+             {openChatMenuId===chat.id&&<div className="chat-context-menu" role="menu"><button type="button" role="menuitem" onClick={()=>openRenameChat(chat.id)}>Renomear</button><button type="button" role="menuitem" onClick={()=>toggleChatPinned(chat.id)}>{chat.pinned?'Desfixar':'Fixar'}</button><button type="button" role="menuitem" className="danger" onClick={()=>deleteChat(chat.id)}>Excluir</button></div>}
+            </div>)}</section>)}
           </div>
-          {isChatsOpen && (
-            <div className="chat-list">
-                {orderedChats.map((chat) => (
-                  <div
-                      className={`chat-list-item ${view === 'chat' && activeChat === chat.id ? 'active' : ''}`}
-                      key={chat.id}
-                   >
-                       <button className="chat-title" type="button" onClick={() => selectChat(chat.id)}>
-                         {chat.pinned && <span className="chat-pin" aria-label="Chat fixado">&#128204;</span>}
-                         <span>{chat.title}</span>
-                       </button>
-                       <button
-                         className="chat-menu-trigger"
-                         type="button"
-                         aria-label={`Opcoes de ${chat.title}`}
-                         aria-expanded={openChatMenuId === chat.id}
-                         onClick={() => setOpenChatMenuId((current) => current === chat.id ? null : chat.id)}
-                       >
-                         <span aria-hidden="true">&#8943;</span>
-                       </button>
-                       {openChatMenuId === chat.id && (
-                         <div className="chat-context-menu" role="menu">
-                           <button type="button" role="menuitem" onClick={() => openRenameChat(chat.id)}>Renomear</button>
-                           <button type="button" role="menuitem" onClick={() => toggleChatPinned(chat.id)}>{chat.pinned ? 'Desfixar' : 'Fixar'}</button>
-                           <button className="danger" type="button" role="menuitem" onClick={() => deleteChat(chat.id)}>Excluir</button>
-                         </div>
-                       )}
-                  </div>
-                ))}
-              </div>
-            )}
-          <button
-            className={`nav-item ${view === 'memories' ? 'active' : ''}`}
-            type="button"
-            aria-current={view === 'memories' ? 'page' : undefined}
-            onClick={() => navigate('memories')}
-          >
-            Memorias
-          </button>
-          <div className="sidebar-footer">
-            <button
-              className="sidebar-danger-button"
-              type="button"
-              onClick={() => setIsResetDialogOpen(true)}
-              disabled={isResettingApp}
-            >
-              {isResettingApp ? 'Apagando save...' : 'Apagar save'}
-            </button>
+          <div className="design-profile">
+            <button type="button" className="profile-trigger" aria-expanded={profileOpen} onClick={()=>setProfileOpen(v=>!v)}><Avatar prefs={prefs}/><strong>{prefs.name.trim()||'Você'}</strong><Icon name="chevron-up" size={14}/></button>
+            <button type="button" className="icon-action" aria-label={prefs.theme==='dark'?'Mudar para tema claro':'Mudar para tema escuro'} onClick={()=>updatePreference('theme',prefs.theme==='dark'?'light':'dark')}><Icon name={prefs.theme==='dark'?'sun':'moon'}/></button>
+            {profileOpen&&<div className="profile-menu" onKeyDown={e=>{if(e.key==='Escape')setProfileOpen(false)}}><button type="button" onClick={()=>navigate('settings')}><Icon name="settings"/>Configurações</button><button type="button" onClick={()=>{setProfileOpen(false);setIsResetDialogOpen(true)}} disabled={isResettingApp}>Apagar save</button></div>}
           </div>
         </nav>
-        {/* <button className="new-chat" type="button" aria-label="Novo chat" onClick={startNewChat}>
-          <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-            <path d="M8 9.00006H6.2C5.0799 9.00006 4.51984 9.00006 4.09202 9.21805C3.71569 9.40979 3.40973 9.71575 3.21799 10.0921C3 10.5199 3 11.08 3 12.2001V17.8001C3 18.9202 3 19.4802 3.21799 19.908C3.40973 20.2844 3.71569 20.5903 4.09202 20.7821C4.51984 21.0001 5.07989 21.0001 6.2 21.0001H17.787C18.9071 21.0001 19.4671 21.0001 19.895 20.7821C20.2713 20.5903 20.5772 20.2844 20.769 19.908C20.987 19.4802 20.987 18.9202 20.987 17.8001V12.0001M6 15.0001H6.01M10 15H10.01M11.5189 12.8946L12.8337 12.6347C13.5432 12.4945 13.8979 12.4244 14.2287 12.2953C14.5223 12.1807 14.8013 12.0318 15.06 11.8516C15.3514 11.6487 15.607 11.393 16.1184 10.8816L21.2668 5.73321C21.9541 5.04596 21.9541 3.9317 21.2668 3.24444C20.5796 2.55719 19.4653 2.55719 18.7781 3.24445L13.5416 8.48088C13.0625 8.96004 12.8229 9.19963 12.6294 9.47121C12.4576 9.71232 12.3131 9.97174 12.1986 10.2447C12.0696 10.5522 11.9921 10.8821 11.837 11.5417L11.5189 12.8946Z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </button> */}
       </aside>
-
-      <section className="chat" aria-label="Conteudo principal">
-        <nav className="mobile-nav" aria-label="Navegacao principal">
-          <button
-            className={`nav-item ${view === 'chat' ? 'active' : ''}`}
-            type="button"
-            onClick={() => navigate('chat')}
-          >
-            Chat
-          </button>
-          <button
-            className={`nav-item ${view === 'memories' ? 'active' : ''}`}
-            type="button"
-            onClick={() => navigate('memories')}
-          >
-            Memorias
-          </button>
-        </nav>
-
-        {view === 'chat' ? (
-          <>
-            <div className="messages">
-              {activeChatRecord && (
-                <time className="chat-created-time" dateTime={activeChatRecord.created_at}>
-                  {formatChatCreatedTime(activeChatRecord.created_at)}
-                </time>
-              )}
-              {isBootstrapping && orderedChats.length === 0 && (
-                <p className="chat-status">Carregando conversas...</p>
-              )}
-              {!isBootstrapping && orderedChats.length === 0 && (
-                <p className="chat-status">Nenhum chat disponivel.</p>
-              )}
-              {appError && (
-                <p className="chat-status error" role="alert">{appError}</p>
-              )}
-              {visibleMessages.map((item) => {
-                const relatedMemories = (item.memoryMatches?.length
-                  ? item.memoryMatches.map((match) => {
-                      const memoryItem = memoriesById.get(match.memoryId)
-                      if (!memoryItem) return null
-                      return {
-                        ...memoryItem,
-                        similarityPercent: match.similarityPercent,
-                      }
-                    })
-                  : (item.memoryIds ?? []).map((memoryId) => {
-                      const memoryItem = memoriesById.get(memoryId)
-                      if (!memoryItem) return null
-                      return {
-                        ...memoryItem,
-                        similarityPercent: null,
-                      }
-                    }))
-                  .filter((memoryItem): memoryItem is Memory & { similarityPercent: number | null } => Boolean(memoryItem))
-                const showMemoryAttemptPrompt = item.author === 'assistant' && Boolean(item.memoryPrompt)
-
-                return (
-                  <article className={`message ${item.author}`} key={item.id}>
-                    {showMemoryAttemptPrompt && (
-                      <button
-                        className="message-memory-attempt-badge"
-                        type="button"
-                        aria-label="Mostrar prompt da tentativa de memoria"
-                        onClick={() => setLlmPromptDialog({
-                          title: 'Prompt da tentativa de memoria',
-                          text: item.memoryPrompt!,
-                        })}
-                      >
-                        tentativa de memoria
-                      </button>
-                    )}
-                    {item.author === 'user' && (
-                      <MessageHoverActions>
-                        <MessageHoverActions.Tools>
-                          <MessageHoverActions.Action
-                            aria-label="Depurar similaridade das memorias"
-                            onClick={() => openMemorySimilarityDebug(item.text)}
-                          >
-                            Similaridade
-                          </MessageHoverActions.Action>
-                        </MessageHoverActions.Tools>
-                        {renderMessageBody(item)}
-                      </MessageHoverActions>
-                    )}
-                    {item.author === 'assistant' && (
-                      <button
-                        className="message-menu"
-                        type="button"
-                        aria-label="Mostrar memorias usadas"
-                        aria-expanded={memoryMessageId === item.id}
-                        onClick={() => setMemoryMessageId((current) => current === item.id ? null : item.id)}
-                      >
-                        ...
-                      </button>
-                    )}
-                    {item.author === 'system' && item.memoryPrompt ? (
-                      <MessageHoverActions>
-                        <MessageHoverActions.Tools>
-                          <MessageHoverActions.Action
-                            aria-label={item.memoryFeedbacks?.length ? 'Mostrar prompt de feedback' : 'Mostrar prompt de criacao de memoria'}
-                            onClick={() => setLlmPromptDialog({
-                              title: item.memoryFeedbacks?.length ? 'Prompt de feedback' : 'Prompt de criacao de memoria',
-                              text: item.memoryPrompt!,
-                            })}
-                          >
-                            Show prompt
-                          </MessageHoverActions.Action>
-                        </MessageHoverActions.Tools>
-                        {renderMessageBody(item)}
-                      </MessageHoverActions>
-                    ) : item.author !== 'user' && renderMessageBody(item)}
-                    {item.author === 'assistant' && (
-                      <>
-                        <div className="rating" aria-label="Avalie esta resposta">
-                          <button
-                            className={item.rating === 1 ? 'active' : ''}
-                            type="button"
-                            aria-label="Resposta positiva"
-                            aria-pressed={item.rating === 1}
-                            onClick={() => rateAssistantMessage(item.id, 1)}
-                          >
-                            &#128077;
-                          </button>
-                          <button
-                            className={item.rating === -1 ? 'active' : ''}
-                            type="button"
-                            aria-label="Resposta negativa"
-                            aria-pressed={item.rating === -1}
-                            onClick={() => rateAssistantMessage(item.id, -1)}
-                          >
-                            &#128078;
-                          </button>
-                        </div>
-                        {memoryMessageId === item.id && (
-                          <section className="message-memories" aria-label="Memorias usadas nesta resposta">
-                            <strong>memorias usadas:</strong>
-                            {relatedMemories.length > 0 ? (
-                              <ul className="message-memory-list">
-                                {relatedMemories.map((memoryItem) => (
-                                 <li className="message-memory-item" key={memoryItem.id}>
-                                    <span className="message-memory-content">
-                                      <span className="message-memory-text">{memoryItem.text}</span>
-                                       <span className="message-memory-similarity">
-                                         {memoryItem.similarityPercent !== null && `${memoryItem.similarityPercent}% similar a query - `}
-                                         {formatMemoryAge(memoryItem.created_at)}
-                                       </span>
-                                    </span>
-                                    <span className="message-memory-actions">
-                                      <button type="button" aria-label="Apagar memoria" onClick={() => deleteMemory(memoryItem.id)}>
-                                        <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                                          <path d="M3 6H5H21" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                                          <path d="M8 6V4C8 3.44772 8.44772 3 9 3H15C15.5523 3 16 3.44772 16 4V6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                                          <path d="M19 6V19C19 20.1046 18.1046 21 17 21H7C5.89543 21 5 20.1046 5 19V6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                                          <path d="M10 11V17" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                                          <path d="M14 11V17" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                                        </svg>
-                                      </button>
-                                      <button type="button" aria-label="Editar memoria" onClick={() => openMemoryEditor(memoryItem)}>
-                                        <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                                          <path d="M15.4998 5.50067L18.3282 8.3291M13 21H21M3 21.0004L3.04745 20.6683C3.21536 19.4929 3.29932 18.9052 3.49029 18.3565C3.65975 17.8697 3.89124 17.4067 4.17906 16.979C4.50341 16.497 4.92319 16.0772 5.76274 15.2377L17.4107 3.58969C18.1918 2.80865 19.4581 2.80864 20.2392 3.58969C21.0202 4.37074 21.0202 5.63707 20.2392 6.41812L8.37744 18.2798C7.61579 19.0415 7.23497 19.4223 6.8012 19.7252C6.41618 19.994 6.00093 20.2167 5.56398 20.3887C5.07171 20.5824 4.54375 20.6889 3.48793 20.902L3 21.0004Z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                                        </svg>
-                                      </button>
-                                    </span>
-                                  </li>
-                                ))}
-                              </ul>
-                            ) : (
-                              <ul className="message-memory-list">
-                                <li className="message-memory-item empty">Sem memorias relevantes.</li>
-                              </ul>
-                            )}
-                          </section>
-                        )}
-                      </>
-                    )}
-                  </article>
-                )
-              })}
-              {isSendingMessage && sendingChatId === currentActiveChatId && (
-                <article className="message assistant typing" aria-label="Assistente digitando">
-                  <div className="typing-dots" aria-hidden="true">
-                    <span />
-                    <span />
-                    <span />
-                  </div>
-                </article>
-              )}
-            </div>
-
-            <div className="composer-area">
-              <form className="composer" onSubmit={sendMessage}>
-                <button className="create-memory" type="button" onClick={() => { setEditingMemoryId(null); setMemory(''); setIsMemoryOpen(true) }}>
-                  Criar memoria
-                </button>
-                <input
-                  ref={messageInputRef}
-                  value={message}
-                  onChange={(event) => setMessage(event.target.value)}
-                  placeholder="Escreva sua mensagem..."
-                  aria-label="Mensagem"
-                  maxLength={APP_CONFIG.maxCaracteresMemoryContext}
-                  disabled={!currentActiveChatId}
-                />
-                <button type="submit" disabled={!currentActiveChatId || !message.trim()}>{isSendingMessage ? 'Agendar' : 'Enviar'}</button>
-              </form>
-              {queuedMessagesForActiveChat.length > 0 && (
-                <p className="composer-queue-status">
-                  {queuedMessagesForActiveChat.length} mensagem{queuedMessagesForActiveChat.length > 1 ? 'ens' : ''} aguardando envio.
-                </p>
-              )}
-            </div>
-
-          </>
-        ) : (
-          <div className="memories-view">
+      <section className="chat" aria-label="Conteúdo principal">
+        <header className="design-mobile-header"><button className="icon-action" type="button" aria-label="Abrir histórico" aria-expanded={mobileOpen} onClick={()=>setMobileOpen(v=>!v)}><Icon name="menu"/></button><Brand wordmark/></header>
+        {view==='chat'?<>
+          <div className="messages" aria-label="Conversa" data-visual-regions={visibleMessages.length?'':undefined}>
+            {!!visibleMessages.length&&<header className="design-chat-heading"><h1>{activeChatRecord?.title}</h1>{activeChatRecord&&<time dateTime={activeChatRecord.created_at}>{formatDesignDate(activeChatRecord.created_at)}</time>}</header>}
+            {!visibleMessages.length&&<div className="design-empty-chat"><Brand/><h1>Como está a sua semana?</h1><p>{isBootstrapping?'Carregando conversas…':'Comece uma conversa com o PsykChat.'}</p>{!isBootstrapping&&<button className="primary-action review-start" type="button" disabled={!currentActiveChatId} onClick={()=>{setMessage('Me ajuda a revisar minha semana?');messageInputRef.current?.focus()}}>Revisar minha semana</button>}</div>}
+            {appError&&<p className="chat-status error" role="alert">{appError}</p>}
+            {visibleMessages.map(item=><article className={`message ${item.author}`} key={item.id}>
+              {item.author==='assistant'&&<div className="message-speaker">{prefs.mentor==='brand'?<Brand/>:<Icon name={prefs.mentor} size={25}/>}<strong>PsykChat</strong></div>}
+              {item.author==='system'&&!debugActions?<details className="system-receipt"><summary>{item.memoryEvents?.length?resolveMemoryEventTitle(item.memoryEvents):'Registro de memória'}</summary>{renderMessageBody(item)}</details>:item.author==='system'&&item.memoryPrompt?<div className="message-copy system-copy"><button type="button" className="plain-action" aria-label={item.memoryFeedbacks?.length?'Mostrar prompt de feedback':'Mostrar prompt de criacao de memoria'} onClick={()=>setLlmPromptDialog({title:item.memoryFeedbacks?.length?'Prompt de feedback':'Prompt de criacao de memoria',text:item.memoryPrompt!})}>Ver prompt</button>{renderMessageBody(item)}</div>:<div className="message-copy">{renderMessageBody(item)}</div>}
+              {item.author!=='system'&&<div className="message-actions" aria-label="Ações da mensagem">
+                <button type="button" className="icon-action" aria-label="Copiar mensagem" title="Copiar mensagem" onClick={()=>copyLlmPrompt(item.text)}><Icon name="copy" size={15}/></button>
+                {item.author==='user'?(debugActions&&<button type="button" className="icon-action design-debug-action" aria-label="Depurar similaridade das memorias" onClick={()=>openMemorySimilarityDebug(item.text)}>Similaridade</button>):<>
+                  <button type="button" className="icon-action" aria-label="Ouvir resposta (não conectado)" title="Narração ainda não conectada" disabled><Icon name="volume-2" size={15}/></button>
+                  <button type="button" className="icon-action" aria-label="O que consultou" onClick={()=>setMemoryMessageId(item.id)}><Icon name="book-open" size={15}/>O que consultou</button>
+                  {debugActions&&<><button type="button" className="icon-action design-debug-action" aria-label="Resposta positiva" aria-pressed={item.rating===1} onClick={()=>rateAssistantMessage(item.id,1)}><Icon name="thumbs-up" size={15}/></button>
+                  <button type="button" className="icon-action design-debug-action" aria-label="Resposta negativa" aria-pressed={item.rating===-1} onClick={()=>rateAssistantMessage(item.id,-1)}><Icon name="thumbs-down" size={15}/></button></>}
+                </>}
+              </div>}
+            </article>)}
+            {isSendingMessage&&sendingChatId===currentActiveChatId&&<p className="chat-status" role="status">PsykChat está respondendo…</p>}
+          </div>
+          <div className="composer-area"><form className="composer" onSubmit={sendMessage}>
+            <button className="icon-action" type="button" aria-label="Criar memoria" title="Criar memória" onClick={openAdd}><Icon name="plus"/></button>
+            <input ref={messageInputRef} value={message} onChange={e=>setMessage(e.target.value)} placeholder="Converse com o PsykChat…" aria-label="Mensagem" maxLength={APP_CONFIG.maxCaracteresMemoryContext} disabled={!currentActiveChatId}/>
+            <button className="icon-action" type="button" aria-label="Ditado (não conectado)" title="Ditado ainda não conectado" disabled><Icon name="mic"/></button>
+            <button className="icon-action send-design" type="submit" aria-label={isSendingMessage?'Agendar':'Enviar'} disabled={!currentActiveChatId||!message.trim()}><Icon name="send"/></button>
+          </form>{queuedMessagesForActiveChat.length>0&&<p className="composer-queue-status" role="status">{queuedMessagesForActiveChat.length} na fila de envio.</p>}</div>
+        </>:<div className="settings-scroller"><Settings tab={view==='memories'?'memory':'general'} selectTab={target=>navigate(target==='memory'?'memories':'settings')} back={()=>navigate('chat')} prefs={prefs} update={updatePreference}>
+          <section className="settings-content" aria-labelledby="memory-settings-title">
+            <div className="settings-memory-intro"><div><h2 id="memory-settings-title">Memória</h2><p>O que o mentor guarda para dar continuidade às conversas.</p></div><button className="primary-action" type="button" onClick={openAdd}><Icon name="plus"/>Adicionar memória</button></div>
+            <label className="memory-search"><Icon name="search"/><input type="search" aria-label="Pesquisar memórias" placeholder="Pesquisar memórias" value={memorySearch} onChange={e=>{setMemorySearch(e.target.value);setTablePage(0)}}/></label>
+            {memoryNotice&&<p role="status" className="setting-status">{memoryNotice}</p>}
+            {!sortedMemories.length&&<p>Nenhuma memória encontrada.</p>}
+            {sortedMemories.map(item=><details className="design-memory-entry" key={item.id}><summary><strong>{summarizeMemory(item.text)}</strong></summary><p>{item.text}</p><p>{formatMemoryAge(item.created_at)}</p><div className="memory-entry-actions"><button type="button" className="plain-action" onClick={()=>openMemoryEditor(item)}>Editar</button><button type="button" className="plain-action" onClick={()=>deleteMemory(item.id)}>Apagar</button></div></details>)}
+            <details className="settings-advanced"><summary>Ferramentas de memória</summary><button type="button" className="plain-action" aria-pressed={debugActions} onClick={()=>setDebugActions(v=>!v)}>Diagnósticos no chat</button><div className="memories-view">
             <header className="memories-header">
               <h1>Memorias</h1>
               <p>Conhecimentos explicitos salvos manualmente para uso do assistente.</p>
@@ -1149,29 +949,19 @@ function App({ dataSource = appDataSource }: AppProps) {
                 <button type="button" disabled={currentClusterPage >= totalClusterPages - 1} onClick={() => setClusterPage((p) => p + 1)}>Seguinte</button>
               </div>
             </section>
-          </div>
-        )}
-        {isMemoryOpen && (
-          <div className="modal-backdrop" role="presentation" onMouseDown={() => setIsMemoryOpen(false)}>
-            <form className="memory-modal" onSubmit={editingMemoryId === null ? createMemory : editMemory} onMouseDown={(event) => event.stopPropagation()}>
-              <h1>{editingMemoryId === null ? 'Criar memoria' : 'Editar memoria'}</h1>
-              <input
-                autoFocus
-                value={memory}
-                onChange={(event) => setMemory(event.target.value)}
-                placeholder="Ex.: Prefere respostas curtas"
-                aria-label="Nova memoria"
-                maxLength={APP_CONFIG.maxCaracteresMemory}
-              />
-              <p>{memory.length}/{APP_CONFIG.maxCaracteresMemory}</p>
-              <div className="modal-actions">
-                <button type="button" onClick={() => setIsMemoryOpen(false)}>Cancelar</button>
-                <button type="submit">{editingMemoryId === null ? 'Adicionar' : 'Salvar'}</button>
-              </div>
-            </form>
-          </div>
-        )}
-
+          </div></details>
+          </section>
+        </Settings></div>}
+        {view!=='chat'&&appError&&<p className="chat-status error" role="alert">{appError}</p>}
+        {sourcesMessage&&!isMemoryOpen&&<DesignModal title="O que consultou" description="Fontes registradas para esta resposta." close={()=>setMemoryMessageId(null)}>
+            <ul className="consulted-items">{sources.length>0?sources.map(({item,similarity})=><li className="consulted-item" key={item.id}><strong>Memória</strong><p>{item.text}</p><small>{similarity===null?'':similarity+'% de similaridade · '}{formatMemoryAge(item.created_at)}</small><div className="memory-entry-actions"><button type="button" className="plain-action" aria-label="Editar memoria" onClick={()=>openMemoryEditor(item)}>Editar</button><button type="button" className="plain-action" aria-label="Apagar memoria" onClick={()=>deleteMemory(item.id)}>Apagar</button></div></li>):<li>Nenhuma fonte foi registrada nesta resposta.</li>}</ul>{sourcesMessage.memoryPrompt&&<button type="button" className="plain-action" aria-label="Mostrar prompt da tentativa de memoria" onClick={()=>{setMemoryMessageId(null);setLlmPromptDialog({title:'Prompt da tentativa de memoria',text:sourcesMessage.memoryPrompt!})}}>Ver tentativa de memória</button>}
+        </DesignModal>}
+        {isMemoryOpen&&<DesignModal title={editingMemoryId===null?'Adicionar memória':'Editar memória'} description="Escreva algo que o mentor deve lembrar nas próximas conversas." close={()=>setIsMemoryOpen(false)}><form onSubmit={editingMemoryId===null?createMemory:editMemory}>
+          {editingMemoryId===null&&<label className="memory-title-field">Título (opcional)<input aria-label="Título da memória" maxLength={75} value={memoryTitle} onChange={e=>setMemoryTitle(e.target.value)}/></label>}
+          <label htmlFor="saved-memory-text">O que o mentor deve lembrar?</label>
+          <textarea id="saved-memory-text" data-initial-focus rows={4} value={memory} onChange={e=>setMemory(e.target.value)} aria-label="Nova memoria" placeholder="Ex.: Prefere respostas curtas" maxLength={APP_CONFIG.maxCaracteresMemory}/>
+          <p className="setting-status">{editingMemoryId===null?newMemoryText.length:memory.length}/{APP_CONFIG.maxCaracteresMemory}</p><div className="dialog-actions"><button className="plain-action" type="button" onClick={()=>setIsMemoryOpen(false)}>Cancelar</button><button className="primary-action" type="submit" disabled={!memory.trim()||(editingMemoryId===null&&newMemoryText.length>APP_CONFIG.maxCaracteresMemory)}>{editingMemoryId===null?'Salvar memória':'Salvar'}</button></div>
+        </form></DesignModal>}
         {memorySimilarityDebug && (
           <div className="modal-backdrop" role="presentation" onMouseDown={() => setMemorySimilarityDebug(null)}>
             <section
@@ -1300,6 +1090,7 @@ function App({ dataSource = appDataSource }: AppProps) {
             </form>
           </div>
         )}
+
       </section>
     </main>
   )

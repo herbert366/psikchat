@@ -15,6 +15,7 @@
     "smoke:memory": "node --env-file=.env server/smoke-test.mjs",
     "test:memory-prompt": "node --env-file=.env server/memoryPromptTest.mjs",
     "test": "vitest run",
+    "test:visual": "node tests/approved-visual-browser.mjs",
     "test:watch": "vitest"
   },
   "dependencies": {
