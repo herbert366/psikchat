@@ -26,3 +26,8 @@ PsykChat é uma interface React/Vite de conversa e memória. A API Node e o SQLi
 ## Variante local com API na mesma origem
 
 O build servido por `psikchat.localhost` usa `VITE_API_BASE_URL=/` e mantém `api/` na mesma origem. O teste visual aceita `PSYKCHAT_TEST_DIST` para validar um build candidato sem substituir o que está aberto. Não troque o build ativo por um compilado para a porta antiga da API.
+
+## Navegação e recarga
+
+- `/conversa` abre uma conversa disponível e `/conversa/:id` identifica a conversa selecionada. `/config` e `/config/memoria` reabrem suas abas no F5. Voltar e avançar no navegador restauram a rota sem enviar mensagens nem recriar dados. O servidor de arquivos deve servir `index.html` nessas rotas; a API mantém suas rotas próprias.
+- Com o build gerado, valide sem depender do streaming local com `node tests/approved-visual-browser.mjs --routes-only`.

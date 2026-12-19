@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import './App.css'
 import './PsykChatVisual.css'
@@ -11,6 +11,41 @@ import type { AppDataSource, AppSnapshot, StateResult } from './dataSource'
 import type { Chat, Memory, MemoryEmbeddingSimilarityPage, MemoryEvent, MemoryFeedback, MemoryStatus, Message } from './appTypes'
 
 type View = 'chat' | 'settings' | 'memories'
+type AppRoute = { view: View; chatId: number | null }
+
+function validChatId(id: unknown): number | null {
+  return typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? id : null
+}
+
+function readAppRoute(): AppRoute {
+  const pathname = window.location.pathname.replace(/\/+$/, '')
+  if (pathname === '/config' || pathname === '/config/memoria') {
+    return { view: pathname === '/config' ? 'settings' : 'memories', chatId: validChatId(window.history.state?.chatId) }
+  }
+  const match = /^\/conversa\/(\d+)$/.exec(pathname)
+  return { view: 'chat', chatId: match ? validChatId(Number(match[1])) : null }
+}
+
+const routeChangeEvent = 'psykchat:navigation'
+
+function subscribeAppRoute(listener: () => void) {
+  window.addEventListener('popstate', listener)
+  window.addEventListener(routeChangeEvent, listener)
+  return () => {
+    window.removeEventListener('popstate', listener)
+    window.removeEventListener(routeChangeEvent, listener)
+  }
+}
+
+function appRouteSnapshot() {
+  return JSON.stringify(readAppRoute())
+}
+
+function appRoutePath({ view, chatId }: AppRoute) {
+  if (view === 'settings') return '/config'
+  if (view === 'memories') return '/config/memoria'
+  return chatId === null ? '/conversa' : `/conversa/${chatId}`
+}
 type MemorySort = 'updated-desc' | 'updated-asc' | 'created-desc' | 'created-asc' | 'usage-desc' | 'usage-asc' | 'feedback-desc' | 'feedback-asc'
 type MemoryCluster = { id: number; items: Memory[]; similarityPercent: number }
 type QueuedMessage = { id: string; chatId: number; text: string }
@@ -336,7 +371,7 @@ type AppProps = {
 }
 
 function App({ dataSource = appDataSource }: AppProps) {
-  const [view, setView] = useState<View>('chat')
+  const { view, chatId: activeChat } = JSON.parse(useSyncExternalStore(subscribeAppRoute, appRouteSnapshot)) as AppRoute
   const [mobileOpen,setMobileOpen]=useState(false)
   const [profileOpen,setProfileOpen]=useState(false)
   const [debugActions,setDebugActions]=useState(false)
@@ -349,7 +384,6 @@ function App({ dataSource = appDataSource }: AppProps) {
     return()=>{window.removeEventListener('keydown',keyboard,true);window.removeEventListener('pointerdown',pointer,true)}
   },[])
   const [chats, setChats] = useState<Chat[]>([])
-  const [activeChat, setActiveChat] = useState<number | null>(null)
   const [message, setMessage] = useState('')
   const [memory, setMemory] = useState('')
   const [memoryTitle,setMemoryTitle]=useState('')
@@ -378,7 +412,6 @@ function App({ dataSource = appDataSource }: AppProps) {
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([])
   const chatTitleInputRef = useRef<HTMLInputElement>(null)
   const messageInputRef = useRef<HTMLInputElement>(null)
-  const activeChatRef = useRef<number | null>(null)
   const queuedMessagesRef = useRef<QueuedMessage[]>([])
 
   const searchableText = normalizeSearchText(memorySearch.trim())
@@ -417,8 +450,24 @@ function App({ dataSource = appDataSource }: AppProps) {
   const queuedMessagesForActiveChat = queuedMessages.filter((item) => item.chatId === currentActiveChatId)
 
   useEffect(() => {
-    activeChatRef.current = currentActiveChatId
-  }, [currentActiveChatId])
+    function restoreRoute() {
+      setMobileOpen(false)
+      setProfileOpen(false)
+      setIsMemoryOpen(false)
+      setOpenChatMenuId(null)
+    }
+    window.addEventListener('popstate', restoreRoute)
+    return () => window.removeEventListener('popstate', restoreRoute)
+  }, [])
+
+  useEffect(() => {
+    if (isBootstrapping || appError) return
+    const path = appRoutePath({ view, chatId: currentActiveChatId })
+    if (window.location.pathname !== path || window.history.state?.chatId !== currentActiveChatId) {
+      window.history.replaceState({ ...window.history.state, chatId: currentActiveChatId }, '', path + window.location.search + window.location.hash)
+      window.dispatchEvent(new Event(routeChangeEvent))
+    }
+  }, [view, currentActiveChatId, isBootstrapping, appError])
 
   useEffect(() => {
     if (view === 'chat' && currentActiveChatId) {
@@ -441,9 +490,6 @@ function App({ dataSource = appDataSource }: AppProps) {
         if (!isActive) return
         setChats(snapshot.chats)
         setMemories(snapshot.memories)
-        setActiveChat((current) => current && snapshot.chats.some((chat) => chat.id === current)
-          ? current
-          : snapshot.chats[0]?.id ?? null)
         setAppError(null)
       })
       .catch((error) => {
@@ -461,27 +507,20 @@ function App({ dataSource = appDataSource }: AppProps) {
     }
   }, [dataSource])
 
-  function applySnapshot(snapshot: AppSnapshot, preferredChatId: number | null = currentActiveChatId) {
+  function applySnapshot(snapshot: AppSnapshot) {
     setChats(snapshot.chats)
     setMemories(snapshot.memories)
-
-    if (preferredChatId && snapshot.chats.some((chat) => chat.id === preferredChatId)) {
-      setActiveChat(preferredChatId)
-      return
-    }
-
-    setActiveChat(snapshot.chats[0]?.id ?? null)
   }
 
   function syncStateOperation<T extends StateResult>(
     result: Promise<T>,
-    options: { preferredChatId?: number | null; clearError?: boolean; onSuccess?: (value: T) => void; trackSending?: boolean } = {},
+    options: { clearError?: boolean; onSuccess?: (value: T) => void; trackSending?: boolean } = {},
   ) {
     const applyResult = (value: T) => {
       if (options.clearError !== false) {
         setAppError(null)
       }
-      applySnapshot(value.state, options.preferredChatId)
+      applySnapshot(value.state)
       options.onSuccess?.(value)
     }
 
@@ -530,11 +569,11 @@ function App({ dataSource = appDataSource }: AppProps) {
 
     void dataSource.sendUserMessageStream(chatId, text, (event) => {
       setOptimisticUserMessage(null)
-      applySnapshot(event.state, activeChatRef.current)
+      applySnapshot(event.state)
       setAppError(null)
     })
       .then((value) => {
-        applySnapshot(value.state, activeChatRef.current)
+        applySnapshot(value.state)
         setAppError(null)
       })
       .catch((error) => setAppError(resolveErrorMessage(error)))
@@ -612,13 +651,13 @@ function App({ dataSource = appDataSource }: AppProps) {
   }
 
   function deleteMemory(id: number) {
-    syncStateOperation(dataSource.deleteMemory(id), { preferredChatId: currentActiveChatId })
+    syncStateOperation(dataSource.deleteMemory(id))
     setClusterPage((page) => Math.min(page, Math.max(0, Math.ceil(visibleClusters.length / APP_CONFIG.clusterPageSize) - 1)))
   }
 
   function rateAssistantMessage(messageId: string, rating: -1 | 1) {
     if (!currentActiveChatId) return
-    syncStateOperation(dataSource.rateAssistantMessage(currentActiveChatId, messageId, rating), { preferredChatId: currentActiveChatId })
+    syncStateOperation(dataSource.rateAssistantMessage(currentActiveChatId, messageId, rating))
   }
 
   function loadMemorySimilarityDebug(text: string, page: number) {
@@ -642,16 +681,23 @@ function App({ dataSource = appDataSource }: AppProps) {
     loadMemorySimilarityDebug(text, 0)
   }
 
-  function navigate(target: View) {
+  function navigate(target: View, chatId: number | null = currentActiveChatId, replace = false) {
     setMobileOpen(false)
     setProfileOpen(false)
     setIsMemoryOpen(false)
-    setView(target)
+    setOpenChatMenuId(null)
+    const next = { view: target, chatId }
+    const path = appRoutePath(next)
+    if (window.location.pathname !== path || window.history.state?.chatId !== chatId) {
+      const state = { ...window.history.state, chatId }
+      if (replace) window.history.replaceState(state, '', path)
+      else window.history.pushState(state, '', path)
+      window.dispatchEvent(new Event(routeChangeEvent))
+    }
   }
 
   function selectChat(chatId: number) {
-    setActiveChat(chatId)
-    navigate('chat')
+    navigate('chat', chatId)
   }
 
   function openRenameChat(chatId: number) {
@@ -666,7 +712,6 @@ function App({ dataSource = appDataSource }: AppProps) {
     const title = chatTitle.trim()
     if (!title || !editingChatId) return
     syncStateOperation(dataSource.renameChat(editingChatId, title), {
-      preferredChatId: currentActiveChatId,
       onSuccess: () => {
         setEditingChatId(null)
         setChatTitle('')
@@ -688,14 +733,12 @@ function App({ dataSource = appDataSource }: AppProps) {
 
   function toggleChatPinned(chatId: number) {
     syncStateOperation(dataSource.toggleChatPinned(chatId), {
-      preferredChatId: currentActiveChatId,
       onSuccess: () => setOpenChatMenuId(null),
     })
   }
 
   function deleteChat(chatId: number) {
     syncStateOperation(dataSource.deleteChat(chatId), {
-      preferredChatId: currentActiveChatId === chatId ? null : currentActiveChatId,
       onSuccess: () => setOpenChatMenuId(null),
     })
   }
@@ -705,13 +748,10 @@ function App({ dataSource = appDataSource }: AppProps) {
       onSuccess: ({ chat }) => {
         setMessage('')
         setMemoryMessageId(null)
-        if (chat) {
-          setActiveChat(chat.id)
-        }
         updateQueuedMessages(() => [])
         setOptimisticUserMessage(null)
         setSendingChatId(null)
-        navigate('chat')
+        navigate('chat', chat?.id ?? currentActiveChatId)
       },
     })
   }
@@ -722,7 +762,7 @@ function App({ dataSource = appDataSource }: AppProps) {
 
     void dataSource.resetApp()
       .then((value) => {
-        applySnapshot(value.state, value.chat?.id ?? null)
+        applySnapshot(value.state)
         setMessage('')
         setMemory('')
         setMemoryMessageId(null)
@@ -731,7 +771,7 @@ function App({ dataSource = appDataSource }: AppProps) {
         setEditingChatId(null)
         setChatTitle('')
         setOpenChatMenuId(null)
-        setView('chat')
+        navigate('chat', value.chat?.id ?? null, true)
         updateQueuedMessages(() => [])
         setOptimisticUserMessage(null)
         setSendingChatId(null)
