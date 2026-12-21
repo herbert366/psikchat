@@ -1,0 +1,138 @@
+{
+  "bundleByCase": {
+    "X1": "Synth-I",
+    "X2": "Synth-I",
+    "X3": "Synth-I",
+    "X4": "Synth-I",
+    "Y1": "Synth-II",
+    "Y2": "Synth-II",
+    "Y3": "Synth-II"
+  },
+  "input": {
+    "settings": {
+      "questionCap": 3,
+      "contextBytes": 4096,
+      "outputBytes": 512,
+      "asOf": "2026-01-15",
+      "engine": "synthetic-rules-v1"
+    },
+    "sources": [
+      {
+        "id": "notes2",
+        "fold": "test",
+        "cluster": "notebook-bundle"
+      },
+      {
+        "id": "voice2",
+        "fold": "test",
+        "cluster": "voice-bundle"
+      },
+      {
+        "id": "interview",
+        "fold": "input",
+        "cluster": "simulator-channel"
+      },
+      {
+        "id": "calibrate-new",
+        "fold": "dev",
+        "cluster": "new-calibration"
+      }
+    ],
+    "topics": [
+      "format",
+      "schedule",
+      "length",
+      "channel",
+      "cadence"
+    ],
+    "cases": [
+      {
+        "id": "X1",
+        "group": "notebook-bundle",
+        "person": "Synth-I",
+        "topic": "format",
+        "records": [
+          {
+            "id": "X1-a",
+            "source": "notes2",
+            "at": "2026-01-05",
+            "value": "text"
+          }
+        ],
+        "replies": {}
+      },
+      {
+        "id": "X2",
+        "group": "notebook-bundle",
+        "person": "Synth-I",
+        "topic": "schedule",
+        "records": [],
+        "replies": {
+          "schedule": {
+            "value": "evening"
+          }
+        }
+      },
+      {
+        "id": "X3",
+        "group": "notebook-bundle",
+        "person": "Synth-I",
+        "topic": "length",
+        "records": [],
+        "replies": {
+          "length": {
+            "value": "brief"
+          }
+        }
+      },
+      {
+        "id": "X4",
+        "group": "notebook-bundle",
+        "person": "Synth-I",
+        "topic": "cadence",
+        "records": [],
+        "replies": {
+          "cadence": {
+            "declined": true
+          }
+        }
+      },
+      {
+        "id": "Y1",
+        "group": "voice-bundle",
+        "person": "Synth-II",
+        "topic": "channel",
+        "records": [],
+        "replies": {
+          "channel": {
+            "value": "local"
+          }
+        }
+      },
+      {
+        "id": "Y2",
+        "group": "voice-bundle",
+        "person": "Synth-II",
+        "topic": "format",
+        "records": [],
+        "replies": {
+          "format": {
+            "value": "outline"
+          }
+        }
+      },
+      {
+        "id": "Y3",
+        "group": "voice-bundle",
+        "person": "Synth-II",
+        "topic": "cadence",
+        "records": [],
+        "replies": {
+          "cadence": {
+            "value": "weekly"
+          }
+        }
+      }
+    ]
+  }
+}

@@ -1,6 +1,17 @@
 import fs from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { ACTIVE_TEXT_MODEL, activeProviderSettings } from './modelPolicy.mjs'
+import { summarizeUsage, usageRecord } from './openRouterUsage.mjs'
+import { classifyWeeklyReview, answerWeeklyReview } from './weeklyMentor.mjs'
+import { coachWeekly } from './weeklyCoaching.mjs'
+import { createMentorInterviewChat } from './mentorInterviewChat.mjs'
+import { createInterventionLedger } from './interventionLedger.mjs'
+import { chatUuidSql, migrateChatIdentity, migrateMessageIdentity, prepareConversationResolver, publicMessageId, resolveMessageReference, isMessageRecord } from './chatIdentity.mjs'
+import { migrateMemoryIdentity, prepareMemoryIdentity } from './memoryIdentity.mjs'
+import { createMemoryLifecycle } from './memoryLifecycle.mjs'
 
 const DEFAULT_APP_CONFIG = {
   maxCaracteresMemory: 80,
@@ -57,6 +68,13 @@ function clauseLooksLikeExplicitDeclaration(value) {
 function questionContainsDeclarativePrefix(value) {
   const normalized = compactWhitespace(value)
   if (!messageLooksLikeQuestion(normalized)) return false
+
+  // A later question does not turn a separate declaration into a question.
+  // Reuse the same evidence predicate as for a comma-delimited declaration.
+  const statements = normalized.split(/(?<=[.!?])\s+/u)
+  if (statements.length > 1 && statements.some((fragment) => (
+    !fragment.includes('?') && clauseLooksLikeExplicitDeclaration(fragment)
+  ))) return true
 
   const separatorMatch = normalized.match(/^(.*?)[,;:-]\s*[^,;:-?]+\??$/)
   if (!separatorMatch) return false
@@ -179,7 +197,7 @@ function serializeHistory(messages) {
 function parseHistory(historyChatJson) {
   try {
     const parsed = JSON.parse(historyChatJson)
-    return Array.isArray(parsed) ? parsed.map(hydrateMessage) : []
+    return Array.isArray(parsed) ? parsed.filter(isMessageRecord).map(hydrateMessage) : []
   }
   catch {
     return []
@@ -197,6 +215,25 @@ function hydrateMessage(message) {
 
 function buildChatText(entries) {
   return entries.map((entry) => `${entry.role}: ${entry.content}`).join('\n')
+}
+
+function isLocalWeeklyMessage(message) {
+  return message?.author === 'assistant' && (message.weeklyAudit != null || message.mentorAnalysis != null)
+}
+
+// Weekly coaching can render private source names and curated quotations
+// locally. Neither its final text nor its immediately preceding request is
+// available to the normal model, memory extractor, or embedding input.
+function modelHistoryMessages(messages) {
+  const exclude = new Set()
+  const requestIds = new Set()
+  for (let i=0;i<messages.length;i++) if (isLocalWeeklyMessage(messages[i])) {
+    exclude.add(i)
+    if (messages[i].weeklyRequestId!=null) requestIds.add(messages[i].weeklyRequestId)
+    else if (messages[i-1]?.author==='user') exclude.add(i-1) // legacy turn, before stable request IDs
+  }
+  return messages.filter((m,i)=>!exclude.has(i)&&
+    !(m.author==='user'&&(m.weeklyLocalRequest===true||requestIds.has(m.id))))
 }
 
 function buildHistoryChat(messages) {
@@ -311,7 +348,9 @@ function createOpenRouterClient({
   fetchImpl = fetch,
   apiKey,
   baseUrl = 'https://openrouter.ai/api/v1',
-  chatModel = 'openai/gpt-4.1-nano',
+  chatModel,
+  policy,
+  recordUsage,
   embeddingModel = 'openai/text-embedding-3-large',
   siteUrl = 'http://localhost:5173',
   appName = 'psikchat',
@@ -327,9 +366,10 @@ function createOpenRouterClient({
     'X-Title': appName,
   }
 
-  async function request(endpoint, body) {
+  async function request(endpoint, body, stage, signal) {
     const response = await fetchImpl(`${baseUrl}${endpoint}`, {
       method: 'POST',
+      ...(signal?{signal}:{}),
       headers: commonHeaders,
       body: JSON.stringify(body),
     })
@@ -339,7 +379,10 @@ function createOpenRouterClient({
       throw new Error(`OpenRouter ${endpoint} falhou: ${response.status} ${errorText}`)
     }
 
-    return response.json()
+    const payload = await response.json()
+    if (payload?.error) throw new Error('OpenRouter retornou um erro de inferencia.')
+    recordUsage(usageRecord(stage, payload?.usage))
+    return payload
   }
 
   return {
@@ -347,18 +390,28 @@ function createOpenRouterClient({
       const response = await request('/embeddings', {
         model: embeddingModel,
         input: text,
-      })
+      }, 'embedding')
 
       return response?.data?.[0]?.embedding ?? []
     },
     async generateText(messages, options = {}) {
       const response = await request('/chat/completions', {
-        model: chatModel,
+        model: chatModel ?? policy.id,
         temperature: options.temperature ?? 0.2,
         messages,
-      })
+        ...(policy ? { max_tokens: policy.maxTokens, provider: activeProviderSettings(policy) } : {}),
+        ...(policy && options.task === 'weekly_judgment' ? {
+          max_tokens: Math.max(3000, policy.maxTokens),
+          reasoning: {max_tokens: 512, exclude: true},
+          response_format: {type: 'json_object'},
+        } : {}),
+      }, options.stage ?? 'reply', options.signal)
 
-      return response?.choices?.[0]?.message?.content?.trim() ?? ''
+      const choice = response?.choices?.[0]
+      if (policy && choice?.finish_reason === 'length' && options.stage === 'reply') {
+        throw Object.assign(new Error('OpenRouter atingiu o limite do turno antes de concluir a resposta.'), {code:'output_limit'})
+      }
+      return choice?.message?.content?.trim() ?? ''
     },
   }
 }
@@ -370,11 +423,14 @@ export function createRuntimeDatabase(options = {}) {
   fs.mkdirSync(path.dirname(dbPath), { recursive: true })
 
   const sqlite = new DatabaseSync(dbPath)
+  const usageScope = new AsyncLocalStorage()
   const llmClient = options.llmClient ?? createOpenRouterClient({
     fetchImpl: options.fetchImpl ?? fetch,
     apiKey: options.apiKey ?? process.env.OPENROUTER_API_KEY,
     baseUrl: options.baseUrl ?? process.env.OPENROUTER_BASE_URL,
-    chatModel: options.chatModel ?? process.env.OPENROUTER_CHAT_MODEL,
+    chatModel: options.chatModel,
+    policy: options.chatModel ? undefined : ACTIVE_TEXT_MODEL,
+    recordUsage: (receipt) => usageScope.getStore()?.push(receipt),
     embeddingModel: options.embeddingModel ?? process.env.OPENROUTER_EMBEDDING_MODEL,
     siteUrl: options.siteUrl ?? process.env.OPENROUTER_SITE_URL,
     appName: options.appName ?? process.env.OPENROUTER_APP_NAME,
@@ -411,25 +467,36 @@ export function createRuntimeDatabase(options = {}) {
     );
   `)
 
+  try {
+    migrateChatIdentity(sqlite)
+    migrateMessageIdentity(sqlite)
+    migrateMemoryIdentity(sqlite)
+  }
+  catch (error) { sqlite.close(); throw error }
+  const resolveChatReference = prepareConversationResolver(sqlite)
+  const { resolveMemoryReference, getPublicMemoryUuid } = prepareMemoryIdentity(sqlite)
+
   const memoryColumns = sqlite.prepare('PRAGMA table_info(memories)').all()
   if (!memoryColumns.some((column) => column.name === 'status_history_json')) {
     sqlite.exec("ALTER TABLE memories ADD COLUMN status_history_json TEXT NOT NULL DEFAULT '[]'")
   }
 
+  const memoryLifecycle = createMemoryLifecycle(sqlite,{deleteReferences:stripMemoryFromChats})
   const getMemoryByIdStatement = sqlite.prepare('SELECT * FROM memories WHERE id = ?')
   const getChatByIdStatement = sqlite.prepare('SELECT * FROM chats WHERE id = ?')
   const listMemoriesStatement = sqlite.prepare('SELECT * FROM memories ORDER BY updated_at DESC, id DESC')
+  const weeklyMemoryCandidates = sqlite.prepare(
+    'SELECT id,text,feedback_score,status_history_json FROM memories WHERE feedback_score >= 0 ORDER BY updated_at DESC,id DESC LIMIT 512')
   const listChatsStatement = sqlite.prepare('SELECT * FROM chats ORDER BY pinned DESC, updated_at DESC, id DESC')
   const insertMemoryStatement = sqlite.prepare(`
-    INSERT INTO memories (text, created_at, updated_at, feedback_score, usage_count, embedding, status_history_json)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO memories (text, created_at, updated_at, feedback_score, usage_count, embedding, status_history_json, public_uuid)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ${chatUuidSql})
   `)
   const updateMemoryStatement = sqlite.prepare(`
     UPDATE memories
     SET text = ?, updated_at = ?, embedding = ?
     WHERE id = ?
   `)
-  const deleteMemoryStatement = sqlite.prepare('DELETE FROM memories WHERE id = ?')
   const updateMemoryStatusHistoryStatement = sqlite.prepare(`
     UPDATE memories
     SET status_history_json = ?, updated_at = ?
@@ -441,8 +508,8 @@ export function createRuntimeDatabase(options = {}) {
     VALUES (?, ?, ?, ?, ?, ?)
   `)
   const insertChatStatement = sqlite.prepare(`
-    INSERT INTO chats (title, created_at, updated_at, history_chat_json, pinned)
-    VALUES (?, ?, ?, ?, ?)
+    INSERT INTO chats (title, created_at, updated_at, history_chat_json, pinned, public_uuid)
+    VALUES (?, ?, ?, ?, ?, ${chatUuidSql})
   `)
   const updateChatStatement = sqlite.prepare(`
     UPDATE chats
@@ -453,24 +520,6 @@ export function createRuntimeDatabase(options = {}) {
   const clearMemoriesStatement = sqlite.prepare('DELETE FROM memories')
   const clearChatsStatement = sqlite.prepare('DELETE FROM chats')
   const clearMessageFeedbacksStatement = sqlite.prepare('DELETE FROM message_feedbacks')
-
-  let nextMessageId = readNextMessageId()
-
-  function readNextMessageId() {
-    return listChatsStatement.all().reduce((maxId, row) => {
-      const messages = parseHistory(row.history_chat_json)
-      return messages.reduce((messageMax, message) => {
-        const parsed = Number(String(message.id).replace('message-', ''))
-        return Number.isFinite(parsed) ? Math.max(messageMax, parsed) : messageMax
-      }, maxId)
-    }, 0) + 1
-  }
-
-  function createMessageId() {
-    const id = `message-${nextMessageId}`
-    nextMessageId += 1
-    return id
-  }
 
   function hydrateMemory(row) {
     if (!row) return null
@@ -491,6 +540,7 @@ export function createRuntimeDatabase(options = {}) {
     const messages = parseHistory(row.history_chat_json)
     return {
       id: row.id,
+      uuid: row.public_uuid,
       title: row.title,
       created_at: row.created_at,
       updated_at: row.updated_at,
@@ -564,7 +614,7 @@ export function createRuntimeDatabase(options = {}) {
     if (!chatId || memoryEvents.length === 0) return null
 
     return appendMessageToChat(chatId, {
-      id: createMessageId(),
+      id: randomUUID(),
       author: 'system',
       text: memoryEvents.map((event) => event.detail).join('\n'),
       memoryIds: memoryEvents
@@ -580,7 +630,7 @@ export function createRuntimeDatabase(options = {}) {
     if (!chatId || memoryFeedbacks.length === 0) return null
 
     return appendMessageToChat(chatId, {
-      id: createMessageId(),
+      id: randomUUID(),
       author: 'system',
       text: memoryFeedbacks.map((feedback) => feedback.detail).join('\n'),
       memoryIds: memoryFeedbacks.map((feedback) => feedback.memoryId),
@@ -660,6 +710,7 @@ ${recentChat || '(vazio)'}
  ${formatClosestMemoryForPrompt(closestMemoryScore)}
 
   Extraia memorias apenas de declaracoes explicitas do usuario, com foco principal na ultima mensagem do usuario.
+  Se a ultima mensagem misturar uma declaracao duradoura com uma pergunta ou um pedido pontual, extraia somente o que foi declarado como duradouro; ignore a pergunta e o pedido pontual.
   Se o restante do chat contiver perguntas, contexto do assistente ou texto exploratorio, nao deixe isso impedir uma memoria valida declarada na ultima mensagem.
   Crie apenas memorias novas, realmente reutilizaveis e explicitamente declaradas pelo usuario.
  Nunca repita nada que ja esteja em "Memorias_ja_existentes". Nunca crie memorias iguais as Memorias_ja_existentes, quase igual, parafraseada ou semanticamente equivalente a uma memoria existente, caso a conversa não tenha nenhuma memoria realmente nova e util não faça nada. retorne "[]".
@@ -697,7 +748,7 @@ Retorne apenas um array JSON de strings. Exemplo: ["nome do meu cachorro: Billy"
 `].join('\n'),
       },
     ]
-    const response = await llmClient.generateText(messages, { temperature: 0 })
+    const response = await llmClient.generateText(messages, { temperature: 0, stage: 'memory' })
 
     return {
       candidates: extractJsonArray(response),
@@ -876,7 +927,7 @@ Retorne apenas um array JSON de strings. Exemplo: ["nome do meu cachorro: Billy"
         ].join('\n'),
       },
     ]
-    const response = await llmClient.generateText(messages, { temperature: 0 })
+    const response = await llmClient.generateText(messages, { temperature: 0, stage: 'memory' })
 
     const memoryIds = new Set(memories.map((memory) => memory.id))
     const messageIsQuestion = messageLooksLikeQuestion(lastUserMessage)
@@ -1241,7 +1292,7 @@ Retorne apenas um array JSON de strings. Exemplo: ["nome do meu cachorro: Billy"
           `Mensagem final do usuario: ${lastUserMessage || '(vazia)'}`,
         ].join('\n'),
       },
-    ], { temperature: 0.55 })
+    ], { temperature: 0.55, stage: 'reply' })
   }
 
   function incrementMemoryUsage(memoryIds) {
@@ -1260,7 +1311,16 @@ Retorne apenas um array JSON de strings. Exemplo: ["nome do meu cachorro: Billy"
 
   async function findMessageFeedbacks(type, chatText) {
     const queryEmbedding = await llmClient.embed(chatText)
+    const localChats = new Map()
     return listMessageFeedbacksStatement.all()
+      .filter((feedback) => {
+        // Existing rows may predate the weekly privacy boundary.
+        if (feedback.type!==type) return false
+        if (!localChats.has(feedback.chat_id)) localChats.set(feedback.chat_id,getChat(feedback.chat_id))
+        const origins=localChats.get(feedback.chat_id)?.messages.filter(m=>m.id===feedback.message_id &&
+          m.author==='assistant' && !isLocalWeeklyMessage(m) && m.text===feedback.content)
+        return origins?.length===1
+      })
       .map((feedback) => ({
         type: feedback.type,
         content: feedback.content,
@@ -1286,21 +1346,62 @@ Retorne apenas um array JSON de strings. Exemplo: ["nome do meu cachorro: Billy"
   }
 
   function stripMemoryFromChats(memoryId) {
+    // Delete derived memory snapshots, but never rewrite what a person said in a chat.
+    const detach = entry => entry?.memoryId === memoryId ? null : entry
     for (const chat of listChats()) {
       const nextMessages = chat.messages.map((message) => ({
         ...message,
         memoryIds: (message.memoryIds ?? []).filter((currentId) => currentId !== memoryId),
         memoryMatches: (message.memoryMatches ?? []).filter((match) => match.memoryId !== memoryId),
+        ...(message.memoryEvent ? { memoryEvent: detach(message.memoryEvent) } : {}),
+        ...(message.memoryEvent?.memoryId === memoryId || message.memoryEvents?.some(x=>x.memoryId===memoryId)
+          ? { memoryPrompt: undefined } : {}),
+        ...(Array.isArray(message.memoryEvents) ? { memoryEvents: message.memoryEvents.map(detach).filter(Boolean) } : {}),
+        ...(Array.isArray(message.memoryFeedbacks) ? { memoryFeedbacks: message.memoryFeedbacks.map(detach).filter(Boolean) } : {}),
+        ...(Array.isArray(message.mentorAnalysis?.used) ? {
+          mentorAnalysis: { ...message.mentorAnalysis, used: message.mentorAnalysis.used
+            .filter(ref => !(ref?.kind === 'memory' && ref.id === memoryId)) },
+        } : {}),
       }))
       writeChat({ ...chat, messages: nextMessages })
     }
   }
 
-  async function agentRespond(chatId, onProgress) {
+  async function agentRespond(chatId, requestId, onProgress) {
     const chat = getChat(chatId)
     if (!chat) return null
 
-    const historyChat = buildHistoryChat(chat.messages)
+    const requestIndex=chat.messages.findIndex(m=>m.author==='user'&&m.id===requestId)
+    if(requestIndex<0)return null
+    const currentRequest=chat.messages[requestIndex].text
+    const turnsAtRequest=chat.messages.slice(0,requestIndex+1)
+    const weekly = options.readWeeklyAudit && classifyWeeklyReview(currentRequest)
+    if (weekly) {
+      const facts = await answerWeeklyReview(weekly, options.readWeeklyAudit)
+      const reviewed = await coachWeekly(weekly, facts, {
+        readTaskContext: options.readWeeklyTaskContext,
+        readMemo: () => weeklyMemoryCandidates.all().map(row=>({
+          id:row.id,text:row.text,feedback_score:row.feedback_score,
+          lastStatus:parseStatusHistory(row.status_history_json).at(-1)?.status,
+        })),
+        readProfile: options.readWeeklyMentorProfile,
+        readArchive: options.readWeeklyArchiveCandidates,
+        readCounselor: options.readWeeklyCounselor,
+        generate: messages => llmClient.generateText(messages,{temperature:0.2,stage:'reply',task:'weekly_judgment',signal:AbortSignal.timeout(20_000)}),
+      })
+      const refreshed = getChat(chatId)
+      if (!refreshed) return null
+      const usage = summarizeUsage(usageScope.getStore() ?? [])
+      const assistantMessage = {
+        id: randomUUID(), author: 'assistant', rating: 0, memoryIds: [],
+        text: reviewed.text, weeklyRequestId:requestId, mentorAnalysis: reviewed.mentorAnalysis, ...(reviewed.report ? { weeklyAudit: reviewed.report } : {}),
+        ...(usage ? {usage} : {}),
+      }
+      if(!writeWeeklyAdvice({ ...refreshed, updated_at: toIsoDay() },assistantMessage,reviewed.interviewBasis))return null
+      onProgress?.(assistantMessage)
+      return assistantMessage
+    }
+    const historyChat = buildHistoryChat(modelHistoryMessages(turnsAtRequest))
     await feedbackMemories(historyChat.lastUserMessage, chatId)
     onProgress?.()
     const memoryCreationResult = await createNewMemories(historyChat, chatId)
@@ -1317,19 +1418,21 @@ Retorne apenas um array JSON de strings. Exemplo: ["nome do meu cachorro: Billy"
     ])
 
     incrementMemoryUsage(memoriesForReply.map((item) => item.memory.id))
-    const refreshedChat = getChat(chatId)
-    if (!refreshedChat) return null
-
+    const replyText = await generateAssistantText(
+      historyChat.lastUserMessage,
+      historyChat.chat_text,
+      memoriesForReply.map((item) => item.memory),
+      goodMessages,
+      badMessages,
+    )
+    const refreshedChat=getChat(chatId)
+    if(!refreshedChat||!refreshedChat.messages.some(m=>m.id===requestId))return null
+    const usage = summarizeUsage(usageScope.getStore() ?? [])
     const assistantMessage = {
-      id: createMessageId(),
+      id: randomUUID(),
       author: 'assistant',
-      text: await generateAssistantText(
-        historyChat.lastUserMessage,
-        historyChat.chat_text,
-        memoriesForReply.map((item) => item.memory),
-        goodMessages,
-        badMessages,
-      ),
+      text: replyText,
+      ...(usage ? { usage } : {}),
       memoryIds: memoriesForReply.map((item) => item.memory.id),
       memoryMatches: memoriesForReply.map((item) => ({
         memoryId: item.memory.id,
@@ -1371,10 +1474,19 @@ Retorne apenas um array JSON de strings. Exemplo: ["nome do meu cachorro: Billy"
       )
     }
 
-    nextMessageId = readNextMessageId()
+    migrateMessageIdentity(sqlite)
   }
 
+  const {writeWeeklyAdvice,...mentorInterview}=createMentorInterviewChat({sqlite,getChat,writeChat,resolveChatReference})
+  let interventionLedger
+  try { interventionLedger=createInterventionLedger({sqlite,getChat,resolveChatReference}) }
+  catch (error) { sqlite.close(); throw error }
   return {
+    ...mentorInterview,
+    readMentorInterventionDraft: (chat,turn) => interventionLedger.hasRecord(chat,turn) ? null :
+      mentorInterview.readMentorInterventionDraft(chat,turn),
+    readMentorIntervention: interventionLedger.get,
+    applyMentorIntervention: interventionLedger.apply,
     async initialize() {
       await ensureSeeded()
       return listState()
@@ -1384,6 +1496,10 @@ Retorne apenas um array JSON de strings. Exemplo: ["nome do meu cachorro: Billy"
     },
     listState,
     chats: () => listChats(),
+    getChat,
+    resolveChatReference,
+    resolveMemoryReference,
+    getPublicMemoryUuid,
     memories: () => listMemories(),
     embeddingsSearch,
     inspectMemoryEmbeddingSimilarity,
@@ -1398,9 +1514,10 @@ Retorne apenas um array JSON de strings. Exemplo: ["nome do meu cachorro: Billy"
       }
 
       const userMessage = {
-        id: createMessageId(),
+        id: randomUUID(),
         author: 'user',
         text,
+        ...(options.readWeeklyAudit && classifyWeeklyReview(text)?{weeklyLocalRequest:true}:{}),
         memoryIds: [],
         rating: 0,
       }
@@ -1414,9 +1531,9 @@ Retorne apenas um array JSON de strings. Exemplo: ["nome do meu cachorro: Billy"
 
       onProgress?.(buildSendUserMessageResult(userMessage, null))
 
-      const assistantMessage = await agentRespond(chatId, (nextAssistantMessage = null) => {
+      const assistantMessage = await usageScope.run([], () => agentRespond(chatId, userMessage.id, (nextAssistantMessage = null) => {
         onProgress?.(buildSendUserMessageResult(userMessage, nextAssistantMessage))
-      })
+      }))
       return buildSendUserMessageResult(userMessage, assistantMessage)
     },
     async createChat(title = DEFAULT_CHAT_TITLE) {
@@ -1447,8 +1564,8 @@ Retorne apenas um array JSON de strings. Exemplo: ["nome do meu cachorro: Billy"
       clearMessageFeedbacksStatement.run()
       clearMemoriesStatement.run()
       clearChatsStatement.run()
-      sqlite.exec("DELETE FROM sqlite_sequence WHERE name IN ('memories', 'chats', 'message_feedbacks')")
-      nextMessageId = 1
+      // Pending work references internal IDs; reset must not recycle conversation or memory rowids.
+      sqlite.exec("DELETE FROM sqlite_sequence WHERE name = 'message_feedbacks'")
 
       const createdAt = now()
       const result = insertChatStatement.run(DEFAULT_CHAT_TITLE, createdAt, toIsoDay(), '[]', 0)
@@ -1471,9 +1588,18 @@ Retorne apenas um array JSON de strings. Exemplo: ["nome do meu cachorro: Billy"
       updateMemoryStatement.run(nextText, toIsoDay(), encodeEmbedding(embedding), memoryId)
       return { state: listState() }
     },
+    listArchivedMemories: memoryLifecycle.list,
+    setMemoryArchived(reference, archived) {
+      const found=memoryLifecycle.move(reference,archived)
+      return {found,state:listState()}
+    },
+    deleteLibraryMemory(reference, allowArchived=false) {
+      const found=memoryLifecycle.drop(reference,{allowArchived})
+      return {found,state:listState()}
+    },
     deleteMemory(memoryId) {
-      deleteMemoryStatement.run(memoryId)
-      stripMemoryFromChats(memoryId)
+      const reference=getPublicMemoryUuid(memoryId)
+      if(reference)memoryLifecycle.drop(reference)
       return { state: listState() }
     },
     async rateAssistantMessage(chatId, messageId, nextRating) {
@@ -1481,17 +1607,20 @@ Retorne apenas um array JSON de strings. Exemplo: ["nome do meu cachorro: Billy"
       if (!chat) return { state: listState() }
       if (nextRating !== 1 && nextRating !== -1) return { state: listState() }
 
-      const message = chat.messages.find((entry) => entry.id === messageId && entry.author === 'assistant')
-      if (!message) return { state: listState() }
+      const message = resolveMessageReference(chat.messages, messageId)
+      if (message?.author !== 'assistant') return { state: listState() }
 
       const previousRating = message.rating ?? 0
       if (previousRating === nextRating) return { state: listState() }
 
-      await saveMessageFeedback(chatId, message, nextRating)
+      if (!isLocalWeeklyMessage(message)) await saveMessageFeedback(chatId, message, nextRating)
+      const currentChat = getChat(chatId)
+      const currentMessage = currentChat && resolveMessageReference(currentChat.messages, publicMessageId(message))
+      if (!currentMessage || currentMessage.text !== message.text) return { state: listState() }
       writeChat({
-        ...chat,
+        ...currentChat,
         updated_at: toIsoDay(),
-        messages: chat.messages.map((entry) => entry.id === messageId ? { ...entry, rating: nextRating } : entry),
+        messages: currentChat.messages.map((entry) => entry === currentMessage ? { ...entry, rating: nextRating } : entry),
       })
       return { state: listState() }
     },

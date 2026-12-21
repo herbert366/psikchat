@@ -9,7 +9,14 @@ import type { SqliteAppHarness } from './sqliteAppHarness'
 let harness: SqliteAppHarness | null = null
 
 async function renderApp() {
-  render(<App dataSource={harness!.dataSource} />)
+  // This fixture exercises chat details. Enter its conversation explicitly;
+  // on a fresh home the composer intentionally does not select the first chat.
+  const dataSource = harness!.dataSource
+  const initial = (await dataSource.loadState()).chats.find((chat) =>
+    chat.messages.some((message) => message.text === 'Como posso ajudar voce hoje?'))
+  if (!initial) throw new Error('Expected initialized fixture conversation')
+  window.history.replaceState(null, '', '/conversa/' + encodeURIComponent(String(initial.id)))
+  render(<App dataSource={dataSource} />)
   await screen.findByText('Como posso ajudar voce hoje?')
   await enableChatDiagnostics(userEvent.setup())
 }
@@ -27,14 +34,14 @@ async function enableChatDiagnostics(user: ReturnType<typeof userEvent.setup>) {
 
 beforeEach(async () => {
   harness = await createSqliteAppHarness()
-})
+}, 12_000)
 
 afterEach(async () => {
   await harness?.cleanup()
   harness = null
 })
 
-describe('App', () => {
+describe('App', { timeout: 12_000 }, () => {
   it('sends a message, renders an assistant reply, shows linked memories, and stores feedback', async () => {
     const user = userEvent.setup()
 
@@ -43,8 +50,8 @@ describe('App', () => {
     await user.type(screen.getByRole('textbox', { name: 'Mensagem' }), 'Quero comparar cenarios de RAG')
     await user.click(screen.getByRole('button', { name: 'Enviar' }))
 
-    expect(screen.getByText('Quero comparar cenarios de RAG')).toBeInTheDocument()
     expect(await screen.findByText(/RAG mistura busca com geracao\./)).toBeInTheDocument()
+    expect(screen.getByText('Quero comparar cenarios de RAG')).toBeInTheDocument()
 
     const memoryButtons = screen.getAllByRole('button', { name: 'O que consultou' })
     await user.click(memoryButtons.at(-1)!)
@@ -57,6 +64,13 @@ describe('App', () => {
     const positiveButtons = screen.getAllByRole('button', { name: 'Resposta positiva' })
     await user.click(positiveButtons.at(-1)!)
     await waitFor(() => expect(positiveButtons.at(-1)).toHaveAttribute('aria-pressed', 'true'))
+    const persisted = await harness!.dataSource.loadState()
+    const expectedMemory = persisted.memories.find((item) => item.text === 'Comparar cenarios')
+    expect(expectedMemory?.id).toMatch(/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i)
+    expect(persisted.chats[0]!.messages.find((item) => item.author === 'assistant' && item.text.startsWith('RAG mistura'))).toMatchObject({
+      rating: 1,
+      memoryIds: expect.arrayContaining([expectedMemory!.id]),
+    })
   })
 
   it('persists and links the complete memory extracted from a natural user message', async () => {
@@ -94,6 +108,8 @@ describe('App', () => {
     const memoryPanel = screen.getByRole('dialog', { name: 'O que consultou' })
     expect(within(memoryPanel).getByText('nome do meu cachorro: Billy')).toBeInTheDocument()
     expect(within(memoryPanel).queryByText('nome do meu cachorro:')).not.toBeInTheDocument()
+    const memory = (await harness!.dataSource.loadState()).memories.find((item) => item.text === 'nome do meu cachorro: Billy')
+    expect(memory).toBeDefined()
   })
 
   it('shows the exact memory-creation prompt from a memory event card', async () => {
@@ -214,7 +230,16 @@ describe('App', () => {
 
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Agendar' })).not.toBeInTheDocument())
     expect(await screen.findByText('Gosto de Ferrari', { exact: true })).toBeInTheDocument()
+    await screen.findByText('Voce gosta de Ferrari.')
     expect(screen.queryByText(/memoria duplicada de "nome do meu cachorro: Bob"/i)).not.toBeInTheDocument()
+    const state = await harness!.dataSource.loadState()
+    expect(state.memories.map((item) => item.text)).toEqual(expect.arrayContaining(['nome do meu cachorro: Bob', 'gosto de Ferrari']))
+    const messages = state.chats[0]!.messages
+    const currentAttempt = messages.findLastIndex((item) => item.author === 'user' && item.text === 'Gosto de Ferrari')
+    expect(currentAttempt).toBeGreaterThanOrEqual(0)
+    const events = messages.slice(currentAttempt + 1).flatMap((item) => item.memoryEvents ?? [])
+    expect(events).toEqual(expect.arrayContaining([expect.objectContaining({ status: 'created', storedText: 'gosto de Ferrari' })]))
+    expect(events).not.toEqual(expect.arrayContaining([expect.objectContaining({ sourceText: 'nome do meu cachorro: Bob' })]))
   })
 
   it('ignores blank messages and supports negative feedback on assistant replies', async () => {
@@ -235,12 +260,13 @@ describe('App', () => {
     await user.type(messageInput, 'Quero comparar cenarios de RAG')
     await user.click(screen.getByRole('button', { name: 'Enviar' }))
 
+    await screen.findByText(/RAG mistura busca com geracao\./)
     const negativeButtons = screen.getAllByRole('button', { name: 'Resposta negativa' })
     const positiveButtons = screen.getAllByRole('button', { name: 'Resposta positiva' })
 
     await user.click(negativeButtons.at(-1)!)
 
-    expect(negativeButtons.at(-1)).toHaveAttribute('aria-pressed', 'true')
+    await waitFor(() => expect(negativeButtons.at(-1)).toHaveAttribute('aria-pressed', 'true'))
     expect(positiveButtons.at(-1)).toHaveAttribute('aria-pressed', 'false')
   })
 
@@ -255,6 +281,8 @@ describe('App', () => {
     expect(await screen.findByText('Feedbacks')).toBeInTheDocument()
     expect(await screen.findByText(/confirmou:/i)).toBeInTheDocument()
     expect(screen.getByText('"Comparar cenarios"')).toBeInTheDocument()
+    const state = await harness!.dataSource.loadState()
+    expect(state.memories.find((memory) => memory.text === 'Comparar cenarios')?.statusHistory.at(-1)?.status).toBe('positive')
   })
 
   it('supports creating, editing, searching, and deleting a manual memory through the UI', async () => {
@@ -290,6 +318,7 @@ describe('App', () => {
     const updatedRow = updatedCell.closest('tr')
     expect(updatedRow).not.toBeNull()
     await user.click(within(updatedRow!).getByRole('button', { name: 'Apagar' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Apagar memória definitivamente?' })).getByRole('button', { name: 'Apagar definitivamente' }))
 
     expect(await screen.findByText('Nenhuma memória encontrada.')).toBeInTheDocument()
   })
@@ -347,10 +376,11 @@ describe('App', () => {
 
     await renderApp()
 
-    await user.click(screen.getAllByRole('button', { name: 'Novo chat' })[0])
-    expect(screen.getByText('Novo chat')).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: 'Opcoes de Novo chat' }))
+    await user.click(screen.getByRole('button', { name: 'Novo chat', exact: true }))
+    expect(screen.queryByRole('button', { name: 'Opcoes de Novo chat' })).not.toBeInTheDocument()
+    await user.type(screen.getByRole('textbox', { name: 'Mensagem' }), 'Rascunho de teste')
+    await user.click(screen.getByRole('button', { name: 'Enviar' }))
+    await user.click(await screen.findByRole('button', { name: 'Opcoes de Rascunho de teste' }))
     await user.click(screen.getByRole('menuitem', { name: 'Renomear' }))
 
     const renameInput = screen.getByRole('textbox', { name: 'Renomear conversa' })
@@ -379,8 +409,11 @@ describe('App', () => {
 
     await renderApp()
 
-    await user.click(screen.getByRole('button', { name: 'Novo chat' }))
-    await user.click(screen.getByRole('button', { name: 'Opcoes de Novo chat' }))
+    await user.click(screen.getByRole('button', { name: 'Novo chat', exact: true }))
+    expect(screen.queryByRole('button', { name: 'Opcoes de Novo chat' })).not.toBeInTheDocument()
+    await user.type(screen.getByRole('textbox', { name: 'Mensagem' }), 'Rascunho de teste')
+    await user.click(screen.getByRole('button', { name: 'Enviar' }))
+    await user.click(await screen.findByRole('button', { name: 'Opcoes de Rascunho de teste' }))
     await user.click(screen.getByRole('menuitem', { name: 'Renomear' }))
 
     const renameInput = screen.getByRole('textbox', { name: 'Renomear conversa' })
@@ -388,7 +421,7 @@ describe('App', () => {
     await user.type(renameInput, 'Rascunho pronto')
     await user.click(screen.getByRole('button', { name: 'Renomear' }))
 
-    expect(await screen.findByText('Rascunho pronto')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Rascunho pronto', exact: true })).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Opcoes de Rascunho pronto' }))
     await user.click(screen.getByRole('menuitem', { name: 'Renomear' }))
@@ -398,7 +431,7 @@ describe('App', () => {
     await user.type(renameInputAgain, 'Nao salvar')
     await user.click(screen.getByRole('button', { name: 'Cancelar' }))
 
-    expect(screen.getByText('Rascunho pronto')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Rascunho pronto', exact: true })).toBeInTheDocument()
     expect(screen.queryByText('Nao salvar')).not.toBeInTheDocument()
   })
 
@@ -508,8 +541,12 @@ describe('App', () => {
     const updatedPanel = screen.getByRole('dialog', { name: 'O que consultou' })
     const updatedItem = within(updatedPanel).getByText('Cenarios claros').closest('li')
     await user.click(within(updatedItem!).getByRole('button', { name: 'Apagar memoria' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Apagar memória definitivamente?' })).getByRole('button', { name: 'Apagar definitivamente' }))
 
     await waitFor(() => expect(within(screen.getByRole('dialog', { name: 'O que consultou' })).queryByText('Cenarios claros')).not.toBeInTheDocument())
+    const afterDeletion = await harness!.dataSource.loadState()
+    expect(afterDeletion.memories.some((memory) => memory.id === 5 || memory.text === 'Cenarios claros')).toBe(false)
+    expect(afterDeletion.chats[0]!.messages.find((message) => message.text.startsWith('RAG mistura'))?.memoryIds).not.toContain(5)
   })
 
   it('supports editing and deleting memories from the cluster cards', async () => {
@@ -548,6 +585,7 @@ describe('App', () => {
     await user.type(screen.getByRole('textbox', { name: 'Nova memoria' }), 'Listas objetivas')
     await user.click(screen.getByRole('button', { name: 'Salvar' }))
 
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Nova memoria' })).not.toBeInTheDocument())
     const clusterPagination = screen.getByRole('group', { name: 'Paginacao dos agrupamentos' })
     if (!within(clusterSection).queryByText('Listas objetivas')) {
       await user.click(within(clusterPagination).getByRole('button', { name: 'Seguinte' }))
@@ -557,8 +595,10 @@ describe('App', () => {
 
     const updatedClusterItem = within(clusterSection).getByText('Listas objetivas').closest('li')
     await user.click(within(updatedClusterItem!).getByRole('button', { name: 'Apagar memoria' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Apagar memória definitivamente?' })).getByRole('button', { name: 'Apagar definitivamente' }))
 
-    expect(within(clusterSection).queryByText('Listas objetivas')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText('Listas objetivas', { exact: true })).not.toBeInTheDocument())
+    expect((await harness!.dataSource.loadState()).memories.some((memory) => memory.id === 1)).toBe(false)
   })
 
   it('groups only the genuinely close memories when text overlap is strong enough', async () => {

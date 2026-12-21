@@ -1,0 +1,51 @@
+/* The app owns color roles here; components consume them and never define a palette. */
+:root {
+  color-scheme: light;
+  --app: #f5f0e6;
+  --system-ink: CanvasText;
+  --side: #eee8dc;
+  --paper: #faf7ef;
+  --ink: #161616;
+  --muted: #625e59;
+  --line: #d8d0c3;
+  --field-line: #8c8378;
+  --danger: #a73a32;
+  --success: #2b6535;
+  --link: #394c5d;
+  --danger-action: #a73a32;
+  --danger-action-ink: #fff;
+  --overlay: #0008;
+  --overlay-mobile: #0007;
+  --shadow-soft: #0002;
+  --shadow-dialog: #0004;
+}
+
+/* Resolve aliases on the same element as each theme palette. */
+:root, .psyk-design[data-theme] {
+  --action-bg: var(--ink);
+  --action-ink: var(--app);
+  --modal: var(--paper);
+  --field: var(--paper);
+  --selected: color-mix(in srgb, var(--ink) 8%, var(--side));
+  --selected-line: color-mix(in srgb, var(--ink) 13%, var(--line));
+  --focus-ring: var(--ink);
+  --danger-wash: color-mix(in srgb, var(--danger) 11%, var(--paper));
+  --danger-hover: color-mix(in srgb, var(--danger) 17%, var(--paper));
+}
+
+.psyk-design[data-theme=dark] {
+  color-scheme: dark;
+  --app: #161616;
+  --side: #101010;
+  --paper: #252525;
+  --ink: #f4f4f4;
+  --muted: #b8b8b8;
+  --line: #303030;
+  --modal: var(--side);
+  --field: var(--selected);
+  --field-line: var(--selected-line);
+  --danger: #ffaaa1;
+  --success: #a3d9a8;
+  --link: #d1dbe4;
+  --action-bg: #f5f0e6;
+}

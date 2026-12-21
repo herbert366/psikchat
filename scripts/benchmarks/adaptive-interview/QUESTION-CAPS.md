@@ -1,0 +1,8 @@
+# Synthetic question cap comparison
+
+`node scripts/benchmarks/adaptive-interview/compare.mjs` emits metrics for caps 0 / 1 / 3; `node --test scripts/benchmarks/adaptive-interview/compare.node.mjs` checks the results. The original `run.mjs` default still runs its unmodified fixtures at cap 3.
+
+- Frozen fixture: eight single-topic decisions. A one-question policy already explores every unresolved case once. Identical cap 1 vs cap 3 does not establish equivalence beyond these cases.
+- Separate bundle fixture: two fictional people/source groups, seven linked decision facets. The cap applies across each bundle/person; unanswered facets abstain instead of inventing values. A compound recommendation is complete only when all related decisions are correct or their true unknowns are acknowledged. The predeclared ordering is a synthetic scenario constraint, not optimized with the oracle.
+- Both suites run the same controls (always answer, always abstain, ask everything, permuted oracle, temporal and source leakage) at every cap. There is no positive point for asking: the fixed-denominator action utility rewards supported resolution or correct abstention when genuinely unknown. Attempts beyond cap are counted but not delivered and give no evidence.
+- A larger cap helps the intentionally multi-gap cases, in exchange for more questions. The experiment uses a deterministic scripted simulator, no real sources/LLM/tokens, and does not propose changing production defaults. It can support a design discussion (“one question, then state the remaining uncertainty”) but cannot establish sensitivity, effect size, or a statistically optimal cap for Herbert.

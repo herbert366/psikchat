@@ -1,4 +1,4 @@
-import http from 'node:http'
+import { createPsykChatRuntime } from '../server/runtimeHttp.mjs'
 import { createRuntimeDatabase } from '../server/runtimeDatabase.mjs'
 
 function normalizeText(value) {
@@ -27,7 +27,8 @@ function buildEmbedding(text) {
 }
 
 function buildMemoryCandidates(prompt) {
-  const normalizedPrompt = normalizeText(prompt)
+  const lastMessage = /Ultima mensagem do usuario:\s*([\s\S]*?)\n\s*Memorias_ja_existentes:/.exec(prompt)?.[1] ?? ''
+  const normalizedPrompt = normalizeText(lastMessage)
   const candidates = []
 
   if (normalizedPrompt.includes('meu cachorro se chama bob')) {
@@ -70,31 +71,32 @@ function buildMemoryCandidates(prompt) {
 
 function buildAssistantReply(prompt) {
   const normalizedPrompt = normalizeText(prompt)
+  const lastMessage = normalizeText(/Mensagem final do usuario:\s*([^\n]*)/.exec(prompt)?.[1] ?? '')
 
-  if (normalizedPrompt.includes('qual o nome do meu cachorro?') && normalizedPrompt.includes('nome do meu cachorro: bob')) {
+  if (lastMessage.includes('qual o nome do meu cachorro?') && normalizedPrompt.includes('nome do meu cachorro: bob')) {
     return 'O nome do seu cachorro e Bob.'
   }
 
   if (
-    normalizedPrompt.includes('qual o nome do meu cachorro?')
+    lastMessage.includes('qual o nome do meu cachorro?')
     && normalizedPrompt.includes('nome do meu cachorro: billy')
   ) {
     return 'O nome do seu cachorro e Billy.'
   }
 
-  if (normalizedPrompt.includes('meu cachorro se chama bob')) {
+  if (lastMessage.includes('meu cachorro se chama bob')) {
     return 'Vou guardar que o nome do seu cachorro e Bob.'
   }
 
-  if (normalizedPrompt.includes('o nome do meu cachorro e billy')) {
+  if (lastMessage.includes('o nome do meu cachorro e billy')) {
     return 'Vou guardar que o nome do seu cachorro e Billy.'
   }
 
-  if (normalizedPrompt.includes('gosto de ferrari')) {
+  if (lastMessage.includes('gosto de ferrari')) {
     return 'Voce gosta de Ferrari.'
   }
 
-  if (normalizedPrompt.includes('rag')) {
+  if (lastMessage.includes('rag')) {
     return [
       'RAG mistura busca com geracao.',
       '1. O sistema busca trechos relevantes em uma base.',
@@ -103,7 +105,7 @@ function buildAssistantReply(prompt) {
     ].join('\n')
   }
 
-  if (normalizedPrompt.includes('compare') || normalizedPrompt.includes('comparar')) {
+  if (lastMessage.includes('compare') || lastMessage.includes('comparar')) {
     return [
       'Vale comparar por criterio.',
       '1. Objetivo.',
@@ -151,125 +153,24 @@ function createTestLlmClient() {
 
 const port = Number(process.env.PORT)
 const dbPath = process.env.TEST_DB_PATH
+if (!dbPath) throw Error('TEST_DB_PATH must point to a disposable SQLite file.')
 const seedData = JSON.parse(process.env.TEST_SEED_DATA_JSON ?? '{"chats":[],"memories":[]}')
-const runtimeDb = createRuntimeDatabase({
+// Seed only the disposable SQLite file through its canonical database factory,
+// close it, then serve it using unmodified production HTTP routes.
+const llmClient = createTestLlmClient()
+const initialDb = createRuntimeDatabase({ dbPath, llmClient, seedData })
+try {
+  await initialDb.initialize()
+} finally {
+  initialDb.close()
+}
+const { server, runtimeDb } = await createPsykChatRuntime({
   dbPath,
-  llmClient: createTestLlmClient(),
-  seedData,
+  llmClient,
+  collectAudit: async () => { throw Error('The SQLite fixture has no live auditor sources.') },
+  taskContext: async () => { throw Error('The SQLite fixture has no live task context.') },
 })
-
-await runtimeDb.initialize()
-
-function sendJson(response, statusCode, body) {
-  response.writeHead(statusCode, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': 'Content-Type',
-    'Access-Control-Allow-Methods': 'GET,POST,PATCH,DELETE,OPTIONS',
-  })
-  response.end(JSON.stringify(body))
-}
-
-async function readBody(request) {
-  const chunks = []
-  for await (const chunk of request) {
-    chunks.push(chunk)
-  }
-
-  if (chunks.length === 0) return {}
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'))
-  }
-  catch {
-    return {}
-  }
-}
-
-const server = http.createServer(async (request, response) => {
-  const method = request.method ?? 'GET'
-  const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`)
-
-  if (method === 'OPTIONS') {
-    sendJson(response, 204, {})
-    return
-  }
-
-  try {
-    if (method === 'GET' && url.pathname === '/api/health') {
-      sendJson(response, 200, { ok: true })
-      return
-    }
-
-    if (method === 'GET' && url.pathname === '/api/state') {
-      sendJson(response, 200, runtimeDb.listState())
-      return
-    }
-
-    if (method === 'POST' && url.pathname === '/api/chats') {
-      const body = await readBody(request)
-      sendJson(response, 200, await runtimeDb.createChat(body.title))
-      return
-    }
-
-    const chatTitleMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/title$/)
-    if (method === 'PATCH' && chatTitleMatch) {
-      const body = await readBody(request)
-      sendJson(response, 200, runtimeDb.renameChat(Number(chatTitleMatch[1]), body.title ?? 'Novo chat'))
-      return
-    }
-
-    const chatPinMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/toggle-pin$/)
-    if (method === 'POST' && chatPinMatch) {
-      sendJson(response, 200, runtimeDb.toggleChatPinned(Number(chatPinMatch[1])))
-      return
-    }
-
-    const chatDeleteMatch = url.pathname.match(/^\/api\/chats\/(\d+)$/)
-    if (method === 'DELETE' && chatDeleteMatch) {
-      sendJson(response, 200, runtimeDb.deleteChat(Number(chatDeleteMatch[1])))
-      return
-    }
-
-    const chatMessageMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/messages$/)
-    if (method === 'POST' && chatMessageMatch) {
-      const body = await readBody(request)
-      sendJson(response, 200, await runtimeDb.sendUserMessage(Number(chatMessageMatch[1]), body.text ?? ''))
-      return
-    }
-
-    const chatRatingMatch = url.pathname.match(/^\/api\/chats\/(\d+)\/messages\/([^/]+)\/rating$/)
-    if (method === 'POST' && chatRatingMatch) {
-      const body = await readBody(request)
-      sendJson(response, 200, await runtimeDb.rateAssistantMessage(Number(chatRatingMatch[1]), chatRatingMatch[2], body.rating ?? 0))
-      return
-    }
-
-    if (method === 'POST' && url.pathname === '/api/memories') {
-      const body = await readBody(request)
-      sendJson(response, 200, await runtimeDb.createMemory(body.text ?? '', { chatId: body.chatId ?? null }))
-      return
-    }
-
-    const memoryUpdateMatch = url.pathname.match(/^\/api\/memories\/(\d+)$/)
-    if (method === 'PATCH' && memoryUpdateMatch) {
-      const body = await readBody(request)
-      sendJson(response, 200, await runtimeDb.updateMemory(Number(memoryUpdateMatch[1]), body.text ?? ''))
-      return
-    }
-
-    if (method === 'DELETE' && memoryUpdateMatch) {
-      sendJson(response, 200, runtimeDb.deleteMemory(Number(memoryUpdateMatch[1])))
-      return
-    }
-
-    sendJson(response, 404, { error: 'Not found' })
-  }
-  catch (error) {
-    sendJson(response, 500, { error: error instanceof Error ? error.message : 'Erro interno' })
-  }
-})
-
-server.listen(port)
+server.listen(port, '127.0.0.1')
 
 function shutdown() {
   server.close(() => {

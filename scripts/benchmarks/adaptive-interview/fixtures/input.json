@@ -1,0 +1,191 @@
+{
+  "settings": {
+    "questionCap": 3,
+    "contextBytes": 4096,
+    "outputBytes": 512,
+    "asOf": "2026-01-15",
+    "engine": "synthetic-rules-v1"
+  },
+  "sources": [
+    {
+      "id": "notes",
+      "fold": "test",
+      "cluster": "text-notebook"
+    },
+    {
+      "id": "recordings",
+      "fold": "test",
+      "cluster": "voice-journal"
+    },
+    {
+      "id": "interview",
+      "fold": "input",
+      "cluster": "simulator-channel"
+    },
+    {
+      "id": "training",
+      "fold": "train",
+      "cluster": "examples-only"
+    },
+    {
+      "id": "calibration",
+      "fold": "dev",
+      "cluster": "tuning-only"
+    }
+  ],
+  "topics": [
+    "format",
+    "schedule",
+    "length",
+    "channel",
+    "cadence"
+  ],
+  "cases": [
+    {
+      "id": "N1",
+      "group": "text-notebook",
+      "person": "Ada",
+      "topic": "schedule",
+      "records": [
+        {
+          "id": "N1-a",
+          "source": "notes",
+          "at": "2026-01-01",
+          "value": "morning"
+        },
+        {
+          "id": "N1-b",
+          "source": "notes",
+          "at": "2026-01-04",
+          "value": "evening",
+          "corrects": "N1-a"
+        }
+      ],
+      "replies": {}
+    },
+    {
+      "id": "N2",
+      "group": "text-notebook",
+      "person": "Ben",
+      "topic": "format",
+      "records": [
+        {
+          "id": "N2-a",
+          "source": "notes",
+          "at": "2026-01-04",
+          "subject": "Another Person",
+          "value": "audio"
+        }
+      ],
+      "replies": {
+        "format": {
+          "value": "text"
+        }
+      }
+    },
+    {
+      "id": "N3",
+      "group": "text-notebook",
+      "person": "Cy",
+      "topic": "channel",
+      "records": [
+        {
+          "id": "N3-a",
+          "source": "notes",
+          "at": "2026-01-04",
+          "scope": "seasonal",
+          "value": "paper"
+        }
+      ],
+      "replies": {
+        "channel": {
+          "declined": true
+        }
+      }
+    },
+    {
+      "id": "N4",
+      "group": "text-notebook",
+      "person": "Dia",
+      "topic": "length",
+      "records": [],
+      "replies": {
+        "length": {
+          "value": "short"
+        }
+      }
+    },
+    {
+      "id": "V1",
+      "group": "voice-journal",
+      "person": "Ema",
+      "topic": "format",
+      "records": [
+        {
+          "id": "V1-a",
+          "source": "recordings",
+          "at": "2026-01-06",
+          "value": "audio"
+        }
+      ],
+      "replies": {}
+    },
+    {
+      "id": "V2",
+      "group": "voice-journal",
+      "person": "Finn",
+      "topic": "channel",
+      "records": [
+        {
+          "id": "V2-a",
+          "source": "recordings",
+          "at": "2026-01-06",
+          "blocked": true,
+          "value": "private"
+        }
+      ],
+      "replies": {
+        "channel": {
+          "value": "in-app"
+        }
+      }
+    },
+    {
+      "id": "V3",
+      "group": "voice-journal",
+      "person": "Gil",
+      "topic": "cadence",
+      "records": [
+        {
+          "id": "V3-a",
+          "source": "recordings",
+          "at": "2026-01-10",
+          "value": "daily"
+        },
+        {
+          "id": "V3-b",
+          "source": "recordings",
+          "at": "2026-01-10",
+          "value": "weekly"
+        }
+      ],
+      "replies": {
+        "cadence": {
+          "unknown": true
+        }
+      }
+    },
+    {
+      "id": "V4",
+      "group": "voice-journal",
+      "person": "Hana",
+      "topic": "schedule",
+      "records": [],
+      "replies": {
+        "schedule": {
+          "value": "afternoon"
+        }
+      }
+    }
+  ]
+}

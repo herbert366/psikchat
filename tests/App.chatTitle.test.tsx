@@ -140,11 +140,14 @@ function createAppDataSourceDouble(): AppDataSource {
 describe('App chat title', () => {
   it('uses the first sent message as the new chat title', async () => {
     const user = userEvent.setup()
+    window.history.replaceState(null, '', '/conversa')
     render(<App dataSource={createAppDataSourceDouble()} />)
 
-    await screen.findByText('Como posso ajudar voce hoje?')
+    // The home composer intentionally does not open the first stored conversation.
+    await screen.findByRole('button', { name: 'Chat inicial' })
+    expect(screen.queryByText('Como posso ajudar voce hoje?')).not.toBeInTheDocument()
 
-    await user.click(screen.getAllByRole('button', { name: 'Novo chat' })[0])
+    await user.click(screen.getByRole('button', { name: 'Novo chat' }))
     await user.type(screen.getByRole('textbox', { name: 'Mensagem' }), 'Titulo vindo da primeira mensagem')
     await user.click(screen.getByRole('button', { name: 'Enviar' }))
 

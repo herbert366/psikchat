@@ -14,7 +14,8 @@
     "preview": "vite preview",
     "smoke:memory": "node --env-file=.env server/smoke-test.mjs",
     "test:memory-prompt": "node --env-file=.env server/memoryPromptTest.mjs",
-    "test": "vitest run",
+    "test": "vitest run && npm run test:weekly-ranking",
+    "test:weekly-ranking": "node --test tests/weekly-model-ranking.test.mjs",
     "test:visual": "node tests/approved-visual-browser.mjs",
     "test:watch": "vitest"
   },

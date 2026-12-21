@@ -60,13 +60,14 @@ export async function createSqliteAppHarness(seedData = TEST_SEED_DATA): Promise
     stderr += String(chunk)
   })
 
-  for (let attempt = 0; attempt < 60; attempt += 1) {
+  const deadline = Date.now() + 8_000
+  while (Date.now() < deadline) {
     if (serverProcess.exitCode !== null) {
       throw new Error(stderr || `Servidor de teste encerrou com codigo ${serverProcess.exitCode}.`)
     }
 
     try {
-      const response = await fetch(`${baseUrl}/api/health`)
+      const response = await fetch(`${baseUrl}/api/health`, { signal: AbortSignal.timeout(750) })
       if (response.ok) {
         return {
           dataSource: createApiDataSource(baseUrl),

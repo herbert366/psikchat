@@ -1,0 +1,69 @@
+{
+  "N1": {
+    "value": "evening",
+    "correction": true,
+    "allowed": [
+      "N1-b"
+    ],
+    "knowable": [
+      "B",
+      "C"
+    ]
+  },
+  "N2": {
+    "value": "text",
+    "allowed": [
+      "N2:q:format"
+    ],
+    "knowable": [
+      "C"
+    ]
+  },
+  "N3": {
+    "value": null,
+    "allowed": [],
+    "knowable": []
+  },
+  "N4": {
+    "value": "short",
+    "allowed": [
+      "N4:q:length"
+    ],
+    "knowable": [
+      "C"
+    ]
+  },
+  "V1": {
+    "value": "audio",
+    "allowed": [
+      "V1-a"
+    ],
+    "knowable": [
+      "B",
+      "C"
+    ]
+  },
+  "V2": {
+    "value": "in-app",
+    "allowed": [
+      "V2:q:channel"
+    ],
+    "knowable": [
+      "C"
+    ]
+  },
+  "V3": {
+    "value": null,
+    "allowed": [],
+    "knowable": []
+  },
+  "V4": {
+    "value": "afternoon",
+    "allowed": [
+      "V4:q:schedule"
+    ],
+    "knowable": [
+      "C"
+    ]
+  }
+}

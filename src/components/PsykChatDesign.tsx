@@ -21,9 +21,10 @@ async function decodeProfilePhoto(file:File){
 }
 const photos=[['brand','P do PsykChat'],['clipboard-list','Prancheta'],['book-open','Livro'],['compass','Bússola'],['feather','Pena'],['brain','Memória']] as const;
 export function Brand({wordmark=false}:{wordmark?:boolean}){
-  return <img className={wordmark?'brand-wordmark':'brand-symbol'} src={wordmark?'/brand/psykchat-wordmark.svg':'/favicon.svg'} alt={wordmark?'PsykChat':''} aria-hidden={wordmark?undefined:true}/>
+  return wordmark?<span className="brand-wordmark" role="img" aria-label="PsykChat"/>:<span className="brand-symbol" aria-hidden="true"/>
 }
-type SettingsProps={tab:'general'|'memory';selectTab:(target:'general'|'memory')=>void;back:()=>void;prefs:Preferences;update:ReturnType<typeof usePreferences>['update'];children:ReactNode}
+type SettingsTab='general'|'memory'|'personality'
+type SettingsProps={tab:SettingsTab;selectTab:(target:SettingsTab)=>void;back:()=>void;prefs:Preferences;update:ReturnType<typeof usePreferences>['update'];children:ReactNode}
 export function Settings({tab,selectTab,back,prefs,update,children}:SettingsProps){
  const picker=useRef<HTMLInputElement>(null)
  const [status,setStatus]=useState('')
@@ -32,7 +33,7 @@ export function Settings({tab,selectTab,back,prefs,update,children}:SettingsProp
   try{update('photo',await decodeProfilePhoto(f));setStatus('Foto atualizada.')}catch(error){setStatus(error instanceof Error?error.message:'Não foi possível abrir a foto.')}
  }
  return <section className="design-settings" data-visual-regions aria-labelledby="settings-title">
-   <div className="settings-heading"><button className="plain-action" type="button" onClick={back}><Icon name="arrow-left"/> Voltar ao chat</button><h1 id="settings-title">Configurações</h1><nav className="settings-tabs" aria-label="Seções de configurações"><button type="button" aria-current={tab==='general'?'page':undefined} onClick={()=>selectTab('general')}><Icon name="user-round"/>Geral</button><button type="button" aria-current={tab==='memory'?'page':undefined} onClick={()=>selectTab('memory')}><Icon name="brain"/>Memória</button></nav></div>
+   <div className="settings-heading"><button className="plain-action" type="button" onClick={back}><Icon name="arrow-left"/> Voltar ao chat</button><h1 id="settings-title">Configurações</h1><nav className="settings-tabs" aria-label="Seções de configurações"><button type="button" aria-current={tab==='general'?'page':undefined} onClick={()=>selectTab('general')}><Icon name="user-round"/>Geral</button><button type="button" aria-current={tab==='memory'?'page':undefined} onClick={()=>selectTab('memory')}><Icon name="brain"/>Memória</button><button type="button" aria-current={tab==='personality'?'page':undefined} onClick={()=>selectTab('personality')}><Icon name="compass"/>Personalidade</button></nav></div>
    {tab==='general'?<section className="settings-content" aria-labelledby="settings-general"><h2 id="settings-general">Geral</h2>
      <section className="settings-group"><h3><Icon name="user-round"/>Perfil</h3>
        <div className="settings-row"><div className="profile-photo-label"><Avatar prefs={prefs}/><strong>Foto de perfil</strong></div><div className="profile-photo-actions"><input aria-label="Arquivo da foto de perfil" ref={picker} type="file" hidden accept="image/png,image/jpeg,image/webp" onChange={onPhoto}/><button type="button" onClick={()=>picker.current?.click()}>Trocar foto</button>{prefs.photo&&<button type="button" className="plain-action" onClick={()=>{update('photo','');setStatus('Foto removida.')}}>Remover</button>}</div></div>{status&&<p role="status" className="setting-status">{status}</p>}

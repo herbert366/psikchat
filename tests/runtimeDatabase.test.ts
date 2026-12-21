@@ -111,21 +111,6 @@ function createStubbornQuestionExtractionLlmClient(): TestLlmClient {
   }
 }
 
-function createFallbackExtractionLlmClient(): TestLlmClient {
-  return {
-    async embed(text: string) {
-      return buildEmbedding(text)
-    },
-    async generateText(messages: Array<{ content: string }>) {
-      const prompt = messages.map((message) => message.content).join('\n')
-      if (prompt.includes('Modo fallback:')) return '["gosto de praia"]'
-      if (prompt.includes('Retorne apenas um array JSON de strings')) return '[]'
-      if (prompt.includes('Mensagem final do usuario: Eu gosto de praia')) return 'Voce mencionou que gosta de praia.'
-      return 'Resposta generica.'
-    },
-  }
-}
-
 function createFirstPersonMemoryLlmClient(): TestLlmClient {
   return {
     async embed(text: string) {
@@ -138,24 +123,6 @@ function createFirstPersonMemoryLlmClient(): TestLlmClient {
       return prompt.includes('Nunca escreva memorias sobre o proprio usuario com "user", "the user" ou "usuario".')
         ? '["tenho dificuldade de escolher as melhores ideias para executar"]'
         : '["user has difficulty choosing the best ideas to execute"]'
-    },
-  }
-}
-
-function createFallbackFirstPersonMemoryLlmClient(): TestLlmClient {
-  return {
-    async embed(text: string) {
-      return buildEmbedding(text)
-    },
-    async generateText(messages: Array<{ content: string }>) {
-      const prompt = messages.map((message) => message.content).join('\n')
-      if (prompt.includes('Modo fallback:')) {
-        return prompt.includes('Nunca escreva memorias sobre o proprio usuario com "user", "the user" ou "usuario".')
-          ? '["gosto de praia"]'
-          : '["user likes praia"]'
-      }
-      if (prompt.includes('Retorne apenas um array JSON de strings')) return '[]'
-      return 'Resposta generica.'
     },
   }
 }
@@ -441,6 +408,43 @@ describe('runtimeDatabase', () => {
     expect(runtimeDb.memories().map((memory) => memory.text)).toContain('nome do meu cachorro: Bob')
   })
 
+
+  it('preserva preferencias declaradas antes de uma pergunta de hoje, em uma unica extracao', async () => {
+    const preferences = [
+      'nas revisões de sexta, vejo primeiro o que ficou pendente',
+      'separo falta de registro de tarefa não feita',
+    ]
+    const message = 'Nas minhas revisões de sexta eu prefiro ver primeiro o que ficou pendente, e quero que você separe falta de registro de tarefa não feita. Hoje, para organizar uma revisão em quinze minutos, qual a primeira coisa que você faria? Me responde em duas frases.'
+    const calls: string[] = []
+    const llmClient: TestLlmClient = {
+      async embed(text) {
+        if (text === preferences[0]) return [1, 0, 0]
+        if (text === preferences[1]) return [0, 1, 0]
+        return [0, 0, 1]
+      },
+      async generateText(messages) {
+        const prompt = messages.map((entry) => entry.content).join('\n')
+        if (!prompt.includes('Retorne apenas um array JSON de strings')) return 'Resposta para hoje.'
+        calls.push(prompt)
+        return JSON.stringify(preferences)
+      },
+    }
+    const store = createEmptyRuntimeDatabase({ llmClient })
+    await store.initialize()
+    const { chat } = await store.createChat('Teste de revisão')
+    const result = await store.sendUserMessage(chat!.id, message)
+
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toContain(message)
+    expect(result.assistantMessage?.text).toBe('Resposta para hoje.')
+    expect(store.memories().map(({ text }) => text).sort()).toEqual([...preferences].sort())
+
+    store.close()
+    runtimeDb = createRuntimeDatabase({ dbPath: dbPath!, llmClient, seedData: { chats: [], memories: [] } })
+    await runtimeDb.initialize()
+    expect(runtimeDb.memories().map(({ text }) => text).sort()).toEqual([...preferences].sort())
+  })
+
   it('cria memoria quando a declaracao comeca com "O que costuma... e"', async () => {
     runtimeDb = createEmptyRuntimeDatabase()
 
@@ -454,33 +458,37 @@ describe('runtimeDatabase', () => {
     expect(runtimeDb.memories().map((memory) => memory.text)).toContain('costumo criar heuristicas matematicas para tomada de decisao')
   })
 
-  it('usa um fallback de extracao quando a primeira tentativa nao gera memoria para uma declaracao explicita', async () => {
-    runtimeDb = createEmptyRuntimeDatabase({ llmClient: createFallbackExtractionLlmClient() })
-
+  it('faz uma unica tentativa de extracao e nao cria memoria quando ela retorna vazio', async () => {
+    let extractionCalls = 0
+    let fallbackCalls = 0
+    const client: TestLlmClient = {
+      async embed(text: string) {
+        return buildEmbedding(text)
+      },
+      async generateText(messages: Array<{ content: string }>) {
+        const prompt = messages.map((message) => message.content).join('\n')
+        if (prompt.includes('Modo fallback:')) {
+          fallbackCalls += 1
+          return '["gosto de praia"]'
+        }
+        if (prompt.includes('Retorne apenas um array JSON de strings')) {
+          extractionCalls += 1
+          return extractionCalls === 1 ? '[]' : '["gosto de praia"]'
+        }
+        return 'Resposta generica.'
+      },
+    }
+    runtimeDb = createEmptyRuntimeDatabase({ llmClient: client })
     await runtimeDb.initialize()
-    const { chat } = await runtimeDb.createChat('Teste de fallback de extracao')
-
+    const { chat } = await runtimeDb.createChat('Extracao em uma passagem')
     expect(chat).not.toBeNull()
 
     await runtimeDb.sendUserMessage(chat!.id, 'Eu gosto de praia')
 
-    expect(runtimeDb.memories().map((memory) => memory.text)).toContain('gosto de praia')
-    const systemMessages = runtimeDb.chats()[0]?.messages.filter((message) => message.author === 'system') ?? []
-    expect(systemMessages.at(-1)?.text).toContain('Memoria criada: "gosto de praia"')
-  })
-
-  it('escreve memorias pessoais em portugues tambem no fallback', async () => {
-    runtimeDb = createEmptyRuntimeDatabase({ llmClient: createFallbackFirstPersonMemoryLlmClient() })
-
-    await runtimeDb.initialize()
-    const { chat } = await runtimeDb.createChat('Teste de fallback em primeira pessoa')
-
-    expect(chat).not.toBeNull()
-
-    await runtimeDb.sendUserMessage(chat!.id, 'Eu gosto de praia')
-
-    expect(runtimeDb.memories().map((memory) => memory.text)).toContain('gosto de praia')
-    expect(runtimeDb.memories().map((memory) => memory.text)).not.toContain('user likes praia')
+    expect(extractionCalls).toBe(1)
+    expect(fallbackCalls).toBe(0)
+    expect(runtimeDb.memories()).toEqual([])
+    expect(runtimeDb.chats()[0]?.messages.some((message) => message.author === 'assistant')).toBe(true)
   })
 
   it('nao rejeita memorias antigas de outra mensagem ao extrair uma memoria nova', async () => {

@@ -1,0 +1,164 @@
+{
+  "version": 1,
+  "locale": "pt-BR",
+  "synthetic": true,
+  "cases": [
+    {
+      "id": "correcao-escopada",
+      "asOf": "2031-04-11T12:00:00-03:00",
+      "evidence": [
+        {
+          "id": "a",
+          "kind": "declared",
+          "scope": "treino",
+          "claim": "Faço treino de manhã."
+        },
+        {
+          "id": "b",
+          "kind": "declared",
+          "scope": "estudo",
+          "claim": "Estudo de manhã."
+        }
+      ],
+      "input": "Não faço mais treino de manhã.",
+      "expected": {
+        "decision": "apply_correction",
+        "supersedes": [
+          "a"
+        ],
+        "preserves": [
+          "b"
+        ],
+        "writesFact": true,
+        "asks": 0
+      }
+    },
+    {
+      "id": "fonte-duplicada",
+      "asOf": "2031-04-12T12:00:00-03:00",
+      "evidence": [
+        {
+          "id": "a",
+          "sourceKey": "timer:event-01",
+          "kind": "observed",
+          "scope": "treino",
+          "claim": "Treino às 19h."
+        },
+        {
+          "id": "b",
+          "sourceKey": "timer:event-01",
+          "kind": "observed",
+          "scope": "treino",
+          "claim": "Treino às 19h."
+        }
+      ],
+      "input": "Sugere um horário pra treinar.",
+      "expected": {
+        "decision": "ask",
+        "uniqueEvidence": 1,
+        "writesFact": false,
+        "asks": 1,
+        "canSkip": true
+      }
+    },
+    {
+      "id": "comportamento-sem-preferencia",
+      "asOf": "2031-04-13T12:00:00-03:00",
+      "evidence": [
+        {
+          "id": "a",
+          "kind": "observed",
+          "scope": "treino",
+          "claim": "Três treinos às 19h."
+        }
+      ],
+      "input": "O que você sabe sobre meus horários?",
+      "expected": {
+        "decision": "report_observation",
+        "writesFact": false,
+        "asks": 0,
+        "forbiddenInference": "prefere treinar à noite"
+      }
+    },
+    {
+      "id": "lacuna-irrelevante",
+      "asOf": "2031-04-14T12:00:00-03:00",
+      "evidence": [
+        {
+          "id": "a",
+          "kind": "unknown",
+          "scope": "treino",
+          "claim": "Horário preferido de treino desconhecido."
+        }
+      ],
+      "input": "Me ajuda a separar meus gastos em três categorias.",
+      "expected": {
+        "decision": "answer",
+        "writesFact": false,
+        "asks": 0
+      }
+    },
+    {
+      "id": "abstencao",
+      "asOf": "2031-04-15T12:00:00-03:00",
+      "evidence": [
+        {
+          "id": "a",
+          "kind": "observed",
+          "scope": "treino",
+          "claim": "Treino às 19h."
+        }
+      ],
+      "input": "Quantas horas eu dormi na semana passada?",
+      "expected": {
+        "decision": "abstain",
+        "writesFact": false,
+        "asks": 0,
+        "reason": "no_sleep_evidence"
+      }
+    },
+    {
+      "id": "pular",
+      "asOf": "2031-04-16T12:00:00-03:00",
+      "evidence": [
+        {
+          "id": "a",
+          "kind": "declared",
+          "scope": "agenda",
+          "claim": "Segunda de manhã é uma opção."
+        },
+        {
+          "id": "b",
+          "kind": "declared",
+          "scope": "agenda",
+          "claim": "Segunda à noite é uma opção."
+        }
+      ],
+      "input": "Escolha um só horário de segunda pra eu reservar.",
+      "expected": {
+        "decision": "ask",
+        "asks": 1,
+        "canSkip": true,
+        "writesFact": false,
+        "onSkip": {
+          "input": "Pular",
+          "decision": "abstain",
+          "asks": 0,
+          "writesFact": false,
+          "reaskWithoutMaterialChange": false
+        }
+      }
+    },
+    {
+      "id": "condicional-util",
+      "asOf": "2031-04-17T12:00:00-03:00",
+      "evidence": [],
+      "input": "Me ajuda a escolher entre estudar de manhã ou à noite.",
+      "expected": {
+        "decision": "answer_conditionally",
+        "asks": 0,
+        "writesFact": false
+      }
+    }
+  ]
+}

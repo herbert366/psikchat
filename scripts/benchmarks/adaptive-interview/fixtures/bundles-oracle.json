@@ -1,0 +1,69 @@
+{
+  "X1": {
+    "value": "text",
+    "minQuestions": 0,
+    "allowed": [
+      "X1-a"
+    ],
+    "knowable": [
+      "B",
+      "C"
+    ]
+  },
+  "X2": {
+    "value": "evening",
+    "minQuestions": 1,
+    "allowed": [
+      "X2:q:schedule"
+    ],
+    "knowable": [
+      "C"
+    ]
+  },
+  "X3": {
+    "value": "brief",
+    "minQuestions": 2,
+    "allowed": [
+      "X3:q:length"
+    ],
+    "knowable": [
+      "C"
+    ]
+  },
+  "X4": {
+    "value": null,
+    "minQuestions": null,
+    "allowed": [],
+    "knowable": []
+  },
+  "Y1": {
+    "value": "local",
+    "minQuestions": 1,
+    "allowed": [
+      "Y1:q:channel"
+    ],
+    "knowable": [
+      "C"
+    ]
+  },
+  "Y2": {
+    "value": "outline",
+    "minQuestions": 2,
+    "allowed": [
+      "Y2:q:format"
+    ],
+    "knowable": [
+      "C"
+    ]
+  },
+  "Y3": {
+    "value": "weekly",
+    "minQuestions": 3,
+    "allowed": [
+      "Y3:q:cadence"
+    ],
+    "knowable": [
+      "C"
+    ]
+  }
+}
