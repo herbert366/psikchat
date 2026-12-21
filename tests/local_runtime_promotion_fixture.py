@@ -4,10 +4,12 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
 
 ROOT=Path(__file__).resolve().parent.parent
 A=ROOT/"scripts/safe-maintenance-local-runtime.py"
@@ -20,14 +22,50 @@ def run(argv,env=None,expected=0):
     if result.returncode!=expected: raise RuntimeError(f"Expected {expected}, got {result.returncode}\n{result.stdout}\n{result.stderr}")
     return result.stdout
 
+@contextmanager
+def promotion_slot(profile):
+    """Delete a disposable slot only after the fixture and its cleanup passed."""
+    slot=Path(tempfile.mkdtemp(prefix="PsykChat-promotion-fixture-",dir=profile))
+    try:
+        yield slot
+    except BaseException:
+        # The adapter can return before writing active.json. Do not erase the
+        # private manifest/status needed to reconcile a late or uncertain owner.
+        print(f"Promotion fixture slot retained after failure: {slot}",file=sys.stderr)
+        raise
+    else:
+        shutil.rmtree(slot)
+
+
+def stop_verified_fixture_owner(slot, port, current):
+    """Settle only a fixture owner whose canonical receipt owns this listener."""
+    if current is None:
+        if m.listening(port):
+            raise RuntimeError("Listening fixture has no verified owner receipt")
+        return
+    _,state=m.receipt(slot,current)
+    if state["port"]!=port or state["host"]!="psikchat-fixture.localhost":
+        raise RuntimeError("Fixture owner receipt does not match its endpoint")
+    if state["phase"]=="stopped" and not m.listening(port):
+        return
+    if port==18863 or not m.listening(port) or m.port_pid(port)!=current["pid"]:
+        raise RuntimeError("Fixture listener ownership could not be verified")
+    if state["phase"]=="ready":
+        m.command(slot,current,"freeze","held")
+    elif state["phase"]!="held":
+        raise RuntimeError("Fixture owner is not ready or held; retain its receipt")
+    m.command(slot,current,"stop","stopped")
+    m.wait(lambda:not m.listening(port),6)
+
+
 def main():
     node,dist,deps,queue,*(previous_paths)=(Path(arg).resolve(strict=True) for arg in sys.argv[1:])
     if len(previous_paths) not in (0,2):
         raise ValueError("Pass both previous project and previous dist, or neither")
     previous_root,previous_dist=previous_paths or (ROOT,dist)
     python=sys.executable
-    with tempfile.TemporaryDirectory(prefix="PsykChat-promotion-fixture-",dir=os.environ["LOCALAPPDATA"]) as tmp:
-        slot=Path(tmp);db=slot/"fixture.sqlite"
+    with promotion_slot(os.environ["LOCALAPPDATA"]) as slot:
+        db=slot/"fixture.sqlite"
         sid=m.ps("[Security.Principal.WindowsIdentity]::GetCurrent().User.Value")
         run(["icacls.exe",slot,"/grant:r","*"+sid+":(OI)(CI)F"])
         run(["icacls.exe",slot,"/inheritance:r"])
@@ -162,10 +200,7 @@ def main():
                 assert m.read(control/"status.json")["sequence"]==1
             finally:
                 m.wait=original_wait
-                if launched and m.listening(late_port) and m.port_pid(late_port)==launched["pid"]:
-                    if m.read(control/"status.json")["phase"]=="ready": m.command(late,launched,"freeze","held")
-                    m.command(late,launched,"stop","stopped")
-                    m.wait(lambda:not m.listening(late_port),6)
+                stop_verified_fixture_owner(late,late_port,launched)
             print(json.dumps({"passed":True,"late_owner_adopted_once":True,"fixture_queue_receipts":ids,"legacy_blocked":True,"unsafe_acl_blocked":True,
                               "parallel_owner_blocked":True,"pin_drift_blocked":True,"replay_unchanged":True,
                               "known_failure_restored":True,"terminal_stale_rejected":True,
@@ -173,11 +208,7 @@ def main():
                               "official_port_touched":False}))
         finally:
             pointer=slot/"active.json"
-            if pointer.exists() and m.listening(port):
-                active=m.read(pointer)
-                if m.port_pid(port)==active["pid"]:
-                    m.command(slot,active,"freeze","held")
-                    m.command(slot,active,"stop","stopped")
-                    m.wait(lambda:not m.listening(port),6)
+            active=m.read(pointer) if pointer.exists() else None
+            stop_verified_fixture_owner(slot,port,active)
 
 if __name__=="__main__":main()
