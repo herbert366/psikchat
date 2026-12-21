@@ -201,14 +201,15 @@ def main():
             finally:
                 m.wait=original_wait
                 stop_verified_fixture_owner(late,late_port,launched)
-            print(json.dumps({"passed":True,"late_owner_adopted_once":True,"fixture_queue_receipts":ids,"legacy_blocked":True,"unsafe_acl_blocked":True,
-                              "parallel_owner_blocked":True,"pin_drift_blocked":True,"replay_unchanged":True,
-                              "known_failure_restored":True,"terminal_stale_rejected":True,
-                              "started_stale_stays_uncertain":True,"three_verified_owners":True,
-                              "official_port_touched":False}))
+            proof={"passed":True,"late_owner_adopted_once":True,"fixture_queue_receipts":ids,"legacy_blocked":True,"unsafe_acl_blocked":True,
+                   "parallel_owner_blocked":True,"pin_drift_blocked":True,"replay_unchanged":True,
+                   "known_failure_restored":True,"terminal_stale_rejected":True,
+                   "started_stale_stays_uncertain":True,"three_verified_owners":True,
+                   "official_port_touched":False}
         finally:
             pointer=slot/"active.json"
             active=m.read(pointer) if pointer.exists() else None
             stop_verified_fixture_owner(slot,port,active)
+    print(json.dumps(proof))
 
 if __name__=="__main__":main()
