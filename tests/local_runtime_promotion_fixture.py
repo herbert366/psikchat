@@ -1,4 +1,5 @@
 """Safe Maintenance queue + PsykChat adapter verification, no production writes."""
+import _winapi
 import importlib.util
 import json
 import os
@@ -37,25 +38,58 @@ def promotion_slot(profile):
         shutil.rmtree(slot)
 
 
+@contextmanager
+def fixture_process_handle(pid, *, already_stopped=False):
+    """Pin a Windows process object, without granting any terminate permission."""
+    try:
+        handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, pid)
+    except OSError as error:
+        # ERROR_INVALID_PARAMETER means that the numeric PID no longer exists.
+        # Only a stopped receipt allows absence to count as exit evidence.
+        if already_stopped and error.winerror == 87:
+            yield None
+            return
+        raise
+    try:
+        yield handle
+    finally:
+        _winapi.CloseHandle(handle)
+
+
 def stop_verified_fixture_owner(slot, port, current):
-    """Settle only a fixture owner whose canonical receipt owns this listener."""
+    """Keep fixture controls until both the owned process and listener are gone."""
+    if port == 18863:
+        raise RuntimeError("Fixture listener ownership could not be verified")
+    listening = m.listening(port)
     if current is None:
-        if m.listening(port):
-            raise RuntimeError("Listening fixture has no verified owner receipt")
+        # A launch can be in flight before it binds or writes active.json.
+        if listening or any(p.is_dir() and len(p.name)==32 and
+                            all(c in "0123456789abcdef" for c in p.name)
+                            for p in slot.iterdir()):
+            raise RuntimeError("Fixture has no verified owner receipt")
         return
     _,state=m.receipt(slot,current)
     if state["port"]!=port or state["host"]!="psikchat-fixture.localhost":
         raise RuntimeError("Fixture owner receipt does not match its endpoint")
-    if state["phase"]=="stopped" and not m.listening(port):
-        return
-    if port==18863 or not m.listening(port) or m.port_pid(port)!=current["pid"]:
+    already_stopped = state["phase"]=="stopped" and not listening
+    if not already_stopped and not listening:
         raise RuntimeError("Fixture listener ownership could not be verified")
-    if state["phase"]=="ready":
-        m.command(slot,current,"freeze","held")
-    elif state["phase"]!="held":
-        raise RuntimeError("Fixture owner is not ready or held; retain its receipt")
-    m.command(slot,current,"stop","stopped")
-    m.wait(lambda:not m.listening(port),6)
+    pid = current["pid"]
+    if type(pid) is not int or pid <= 0:
+        raise RuntimeError("Fixture process identity is invalid")
+    with fixture_process_handle(pid, already_stopped=already_stopped) as handle:
+        if not already_stopped:
+            # Check listener identity while holding the process object, before any command.
+            if m.port_pid(port)!=current["pid"] or _winapi.WaitForSingleObject(handle,0)!=_winapi.WAIT_TIMEOUT:
+                raise RuntimeError("Fixture listener ownership could not be verified")
+            if state["phase"]=="ready":
+                m.command(slot,current,"freeze","held")
+            elif state["phase"]!="held":
+                raise RuntimeError("Fixture owner is not ready or held; retain its receipt")
+            m.command(slot,current,"stop","stopped")
+        if handle is not None and _winapi.WaitForSingleObject(handle,6000)!=_winapi.WAIT_OBJECT_0:
+            raise TimeoutError("Fixture process exit not verified; retain its receipt")
+        m.wait(lambda:not m.listening(port),6)
 
 
 def main():

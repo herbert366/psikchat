@@ -14,6 +14,12 @@ class FixtureCleanupTest(unittest.TestCase):
         self.profile = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.stderr = self.enterContext(contextlib.redirect_stderr(io.StringIO()))
         self.adapter = self.enterContext(patch.object(fixture, "m"))
+        self.winapi = self.enterContext(patch.object(fixture, "_winapi"))
+        self.winapi.SYNCHRONIZE = 0x100000
+        self.winapi.WAIT_OBJECT_0 = 0
+        self.winapi.WAIT_TIMEOUT = 258
+        self.winapi.OpenProcess.return_value = 72
+        self.winapi.WaitForSingleObject.side_effect = lambda _, ms: 258 if ms == 0 else 0
         self.owner = {"generation": "a" * 32, "pid": 58999}
         self.port = 44910
         self.adapter.receipt.return_value = (
@@ -80,6 +86,54 @@ class FixtureCleanupTest(unittest.TestCase):
                 [(slot, self.owner, "freeze", "held"), (slot, self.owner, "stop", "stopped")],
             )
         self.assertFalse(slot.exists())
+
+    def test_unbound_generation_without_receipt_is_retained(self):
+        self.adapter.listening.return_value = False
+        with self.assertRaisesRegex(RuntimeError, "no verified owner"):
+            with fixture.promotion_slot(self.profile) as slot:
+                control = slot / self.owner["generation"]
+                control.mkdir()
+                (control / "manifest.json").touch()
+                fixture.stop_verified_fixture_owner(slot, self.port, None)
+        self.assertTrue((control / "manifest.json").exists())
+        self.adapter.command.assert_not_called()
+        self.winapi.OpenProcess.assert_not_called()
+
+    def test_stopped_receipt_with_live_process_retains_control(self):
+        self.adapter.receipt.return_value[1]["phase"] = "stopped"
+        self.adapter.listening.return_value = False
+        self.winapi.WaitForSingleObject.side_effect = None
+        self.winapi.WaitForSingleObject.return_value = 258
+        with self.assertRaisesRegex(TimeoutError, "exit not verified"):
+            with fixture.promotion_slot(self.profile) as slot:
+                (slot / "status.json").touch()
+                fixture.stop_verified_fixture_owner(slot, self.port, self.owner)
+        self.assertTrue((slot / "status.json").exists())
+        self.adapter.command.assert_not_called()
+        self.winapi.CloseHandle.assert_called_once_with(72)
+
+    def test_stop_timeout_in_process_wait_never_replays_stop(self):
+        self.winapi.WaitForSingleObject.side_effect = [258, 258]
+        with self.assertRaisesRegex(TimeoutError, "exit not verified"):
+            with fixture.promotion_slot(self.profile) as slot:
+                (slot / "status.json").touch()
+                fixture.stop_verified_fixture_owner(slot, self.port, self.owner)
+        self.assertTrue((slot / "status.json").exists())
+        self.assertEqual([x.args[2:] for x in self.adapter.command.call_args_list],
+                         [("freeze", "held"), ("stop", "stopped")])
+        self.winapi.CloseHandle.assert_called_once_with(72)
+
+    def test_stopped_receipt_with_absent_pid_can_finish(self):
+        self.adapter.receipt.return_value[1]["phase"] = "stopped"
+        self.adapter.listening.return_value = False
+        error = OSError("Process not found")
+        error.winerror = 87
+        self.winapi.OpenProcess.side_effect = error
+        self.adapter.wait.side_effect = lambda check, _: self.assertTrue(check())
+        with fixture.promotion_slot(self.profile) as slot:
+            fixture.stop_verified_fixture_owner(slot, self.port, self.owner)
+        self.assertFalse(slot.exists())
+        self.adapter.command.assert_not_called()
 
     def test_even_valid_receipt_cannot_target_official_port(self):
         self.adapter.receipt.return_value[1]["port"] = 18863
